@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     "finance",
     "reports",
     "analyst",
+    "billing",
 ]
 
 MIDDLEWARE = [

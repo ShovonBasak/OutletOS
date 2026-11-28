@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Brand } from "@/components/Brand";
+import { OutletSwitcher } from "@/components/OutletSwitcher";
 import { UserMenu } from "@/components/UserMenu";
 import { useAuth, useRequireRole } from "@/lib/auth";
 import { api, getSelectedOutletId, saveSelectedOutletId } from "@/lib/api";
@@ -11,9 +12,11 @@ import { OwnerOutletContext } from "@/lib/ownerOutlet";
 import type { Outlet, Paginated } from "@/lib/types";
 import {
   OWNER_NAV,
+  OWNER_ORG_NAV,
   OWNER_MOBILE_TABS,
   activeGroupFor,
   mobileTabFor,
+  scopeFor,
   titleFor,
   type MobileTab,
 } from "./nav";
@@ -127,6 +130,14 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
         <Brand />
         <UserMenu />
       </header>
+      {/* Second thin row, multi-outlet orgs only — the one place to switch
+          outlets on mobile (desktop has the sidebar's OutletSwitcher
+          instead). Never appears for a single-outlet org. */}
+      {outlets.length > 1 && (
+        <div className="flex items-center border-t border-white/10 bg-chrome/95 px-4 py-2 text-paper md:hidden">
+          <OutletSwitcher fallbackName={selectedOutlet?.name ?? user?.outlet_name ?? "Outlet"} />
+        </div>
+      )}
 
       {/* Desktop shell card */}
       <div className="desktop max-w-[960px]">
@@ -134,12 +145,16 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
         <aside className="sidebar hidden md:flex">
           <div className="sidebrand">
             <span className="inline-block h-3.5 w-3.5 flex-shrink-0 rounded-full bg-red" />
-            <span className="font-display text-[13px] font-bold text-gold">{selectedOutlet?.name ?? user?.outlet_name ?? "CP FIVE STAR"}</span>
+            <OutletSwitcher fallbackName={selectedOutlet?.name ?? user?.outlet_name ?? "CP FIVE STAR"} />
           </div>
           <nav className="flex flex-1 flex-col overflow-y-auto">
+            {/* Per-outlet pages — everything here changes when the outlet
+                switcher above is switched. */}
             {OWNER_NAV.map((g) =>
-              g.group === "Overview" ? (
-                // Overview items are plain top-level links, not collapsible.
+              g.items.length === 1 || g.group === "Overview" ? (
+                // A single-item group (or Overview) is a plain top-level
+                // link — collapsing one item behind an accordion click
+                // would just be friction for no reason.
                 g.items.map((n) => (
                   <Link
                     key={n.href}
@@ -176,6 +191,25 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
                 </div>
               )
             )}
+
+            {/* Organization-wide — same regardless of which outlet is
+                selected above. Deliberately not a collapsible accordion
+                group like the per-outlet ones: a tinted block with its own
+                header, so it reads as a different kind of thing entirely. */}
+            <div className="navorg mt-2">
+              <p className="navorg-header">Organization</p>
+              <p className="navorg-caption">Applies to every outlet — not just the one selected above</p>
+              {OWNER_ORG_NAV.map((n) => (
+                <Link
+                  key={n.href}
+                  href={n.href}
+                  className={`navorg-item block ${isActive(n.href) ? "active" : ""}`}
+                >
+                  {n.label}
+                </Link>
+              ))}
+            </div>
+
             <button onClick={logout} className="navitem mt-auto border-t border-white/[0.12]">
               Sign out
             </button>
@@ -185,8 +219,25 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
         {/* Main column */}
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="desktoptop hidden md:flex">
-            <h1>{titleFor(pathname)}</h1>
-            <div className="date">{selectedOutlet?.name ?? user?.outlet_name ?? "Outlet"}</div>
+            <div className="flex items-center gap-2.5">
+              <h1>{titleFor(pathname)}</h1>
+              {scopeFor(pathname) === "org" ? (
+                <span
+                  className="rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 font-mono text-[9px] uppercase tracking-widest text-gold-deep"
+                  title="This page applies to your whole organization, not just the selected outlet"
+                >
+                  🏢 All outlets
+                </span>
+              ) : outlets.length > 1 ? (
+                <span
+                  className="rounded-full border border-chrome/30 bg-chrome/5 px-2 py-0.5 font-mono text-[9px] uppercase tracking-widest text-chrome"
+                  title="This page shows data for the outlet selected in the sidebar"
+                >
+                  📍 {selectedOutlet?.name ?? "This outlet"}
+                </span>
+              ) : null}
+            </div>
+            <UserMenu variant="desktop" />
           </div>
           <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-6">{children}</main>
         </div>

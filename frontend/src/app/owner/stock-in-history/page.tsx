@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 
 interface StockInHistoryRow {
   id: number;
@@ -37,6 +38,8 @@ function fmtQty(qty: number) {
 }
 
 export default function StockInHistoryPage() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const [start, setStart] = useState(monthStart());
   const [end, setEnd] = useState(today());
   const [search, setSearch] = useState("");
@@ -45,16 +48,17 @@ export default function StockInHistoryPage() {
   const [data, setData] = useState<StockInHistoryResponse | null>(null);
 
   const load = useCallback(async () => {
+    if (!outlet) return;
     setLoading(true);
     try {
       const res = await api<StockInHistoryResponse>(
-        `/reports/stock-in-history/?start=${start}&end=${end}`
+        `/reports/stock-in-history/?start=${start}&end=${end}&outlet=${outlet}`
       );
       setData(res);
     } finally {
       setLoading(false);
     }
-  }, [start, end]);
+  }, [start, end, outlet]);
 
   useEffect(() => {
     load();

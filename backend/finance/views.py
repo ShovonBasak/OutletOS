@@ -1,6 +1,7 @@
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -12,7 +13,7 @@ from rest_framework.views import APIView
 
 from accounts.mixins import OrganizationOwnedMixin, OrgScopedQuerySetMixin
 from accounts.permissions import IsAdmin, IsOwner, IsOwnerFullAdminReadOnly
-from accounts.scoping import resolve_organization_id
+from accounts.scoping import resolve_organization_id, resolve_outlet_param
 from . import services
 from .models import (
     AccountType, FinancialAccount, AccountRoleAccess, RoleDefaultAccount,
@@ -60,6 +61,19 @@ class FinancialAccountViewSet(OrganizationOwnedMixin, viewsets.ModelViewSet):
         )
         if role_ids:
             qs = qs.filter(id__in=role_ids)
+        # Outlet-aware visibility: an account with no outlet set is shared
+        # across every outlet in the org (see FinancialAccount.outlet's
+        # docstring-equivalent in the model and the owner-facing "Shared
+        # across outlets" toggle on Manage Accounts); one with an outlet set
+        # is visible only there. resolve_outlet_param falls back to the
+        # caller's own outlet (STAFF) or the org's single outlet (OWNER of a
+        # single-outlet org) when no ?outlet= is given, so this is a no-op
+        # for every org that only has one outlet — i.e. every real tenant
+        # today — and only takes effect once a multi-outlet org's caller
+        # names/has an outlet.
+        outlet_id = resolve_outlet_param(self.request)
+        if outlet_id:
+            qs = qs.filter(Q(outlet_id=outlet_id) | Q(outlet__isnull=True))
         if not self.request.user.is_owner_or_admin:
             return qs.filter(is_active=True)
         if self.request.query_params.get("is_active") != "all":
@@ -67,12 +81,17 @@ class FinancialAccountViewSet(OrganizationOwnedMixin, viewsets.ModelViewSet):
         return qs
 
     def partial_update(self, request, *args, **kwargs):
-        # Enforce single primary-cash account: unset all others in the SAME
-        # organization before saving (never touch other tenants' accounts).
+        # Enforce single primary-cash account PER OUTLET (not per
+        # organization — each outlet has its own till; see
+        # finance.services.seed_default_accounts_for_outlet). An account
+        # with outlet=None (a genuinely shared account marked primary —
+        # not how the 3 core accounts are created anymore, but still
+        # possible for older data) is scoped against other shared accounts
+        # only, via the same filter: outlet=None matches outlet=None.
         if request.data.get("is_primary_cash"):
             account = self.get_object()
             FinancialAccount.objects.filter(
-                organization=account.organization
+                organization=account.organization, outlet=account.outlet,
             ).exclude(pk=account.pk).update(is_primary_cash=False)
         return super().partial_update(request, *args, **kwargs)
 
@@ -84,6 +103,45 @@ class FinancialAccountViewSet(OrganizationOwnedMixin, viewsets.ModelViewSet):
             # Every existing transaction's balance_before/after was computed
             # against the OLD opening_balance — the whole chain needs redoing.
             services.rebuild_account_balances(account.id)
+
+    def perform_destroy(self, instance):
+        """Deletion (distinct from deactivation, which is a plain PATCH
+        is_active=False and always allowed) is blocked for:
+        - is_protected accounts (Owner Cash, Shop Cash, CP Supplier Credit —
+          every org's daily operations/COGS accounting depends on these
+          existing, by name, somewhere in the org).
+        - any account with real ledger history — hard-deleting it would
+          cascade-delete that history (AccountTransaction.account is
+          on_delete=CASCADE), silently erasing P&L-relevant records.
+        - an account currently in use as an active SalesChannel's
+          holding_account (e.g. "Foodpanda Holding" while Foodpanda is
+          live and Direct-to-account) — necessary only for as long as that
+          channel actually uses it, so this is checked dynamically rather
+          than via a permanent flag; switch or deactivate the channel first.
+        """
+        if instance.is_protected:
+            raise ValidationError(
+                "This is a core account your organization always needs — deactivate it instead of deleting."
+            )
+        has_history = (
+            instance.transactions.exists()
+            or instance.transfers_out.exists()
+            or instance.transfers_in.exists()
+            or instance.capital_transactions.exists()
+            or instance.daily_payments.exists()
+            or instance.channel_settlements_received.exists()
+        )
+        if has_history:
+            raise ValidationError(
+                "This account has transaction or payment history — deactivate it instead of deleting."
+            )
+        active_channel = instance.sales_channels.filter(is_active=True).first()
+        if active_channel:
+            raise ValidationError(
+                f'This account is the holding account for the active "{active_channel.name}" sales '
+                "channel — switch or deactivate that channel first."
+            )
+        instance.delete()
 
     @action(detail=False, methods=["get"], permission_classes=[IsOwnerFullAdminReadOnly])
     def summary(self, request):
@@ -101,16 +159,15 @@ class FinancialAccountViewSet(OrganizationOwnedMixin, viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"], permission_classes=[IsOwner], url_path="create-defaults")
     def create_defaults(self, request):
-        """Onboarding wizard step: seed the three default accounts every new
-        organization needs — "Owner Cash", "Shop Cash" (primary), "CP Supplier
-        Credit" (every CP Five Star franchisee buys raw chicken from the same
-        C.P. supplier). Body: {outlet}. get_or_create-keyed so it's safe to
-        call more than once (e.g. the wizard resuming after a page refresh).
-
-        Also grants STAFF role-access to "Shop Cash" and "CP Supplier Credit" —
-        without an explicit grant, staff can't pick a "paid from account" at
-        all for Stock In and other basic operations. "Owner Cash" stays
-        owner-only by default."""
+        """Onboarding wizard step: seed THIS OUTLET's own default accounts —
+        "Owner Cash", "Shop Cash" (primary), "CP Supplier Credit", and a
+        holding account per active Direct-to-account sales channel. Body:
+        {outlet}. In practice this now almost always finds everything
+        already created — OutletViewSet.perform_create calls the same
+        service function the moment the outlet itself is created (see
+        finance.services.seed_default_accounts_for_outlet for why none of
+        these are shared across outlets) — this action mainly exists as the
+        wizard's explicit step/re-trigger and stays idempotent regardless."""
         outlet_id = request.data.get("outlet")
         if not outlet_id:
             raise ValidationError({"outlet": "This field is required."})
@@ -120,30 +177,12 @@ class FinancialAccountViewSet(OrganizationOwnedMixin, viewsets.ModelViewSet):
             raise ValidationError("Could not resolve your organization.")
 
         from catalog.models import Outlet
-        if not Outlet.objects.filter(pk=outlet_id, organization=org).exists():
+        outlet = Outlet.objects.filter(pk=outlet_id, organization=org).first()
+        if outlet is None:
             raise ValidationError({"outlet": "Outlet not found in your organization."})
 
-        today = timezone.localdate()
-        defaults = [
-            {"name": "Owner Cash", "account_type": AccountType.CASH, "is_primary_cash": False, "staff_access": False},
-            {"name": "Shop Cash", "account_type": AccountType.CASH, "is_primary_cash": True, "staff_access": True},
-            {"name": "CP Supplier Credit", "account_type": AccountType.SUPPLIER_CREDIT, "is_primary_cash": False, "staff_access": True},
-        ]
-        created = []
         with transaction.atomic():
-            for d in defaults:
-                account, _ = FinancialAccount.objects.get_or_create(
-                    organization=org, outlet_id=outlet_id,
-                    account_type=d["account_type"], name=d["name"],
-                    defaults={
-                        "opening_balance": Decimal("0"),
-                        "opening_balance_date": today,
-                        "is_primary_cash": d["is_primary_cash"],
-                    },
-                )
-                created.append(account)
-                if d["staff_access"]:
-                    AccountRoleAccess.objects.get_or_create(role="STAFF", account=account)
+            created = services.seed_default_accounts_for_outlet(outlet)
 
         return Response(FinancialAccountSerializer(created, many=True).data, status=201)
 
@@ -185,6 +224,15 @@ class AccountTransactionViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
             qs = qs.filter(date__lte=p["date_to"])
         if p.get("transaction_type"):
             qs = qs.filter(transaction_type=p["transaction_type"])
+        # Same convention as FinancialAccountViewSet: an explicit ?outlet=
+        # narrows to activity on accounts relevant to that outlet (its own
+        # + every shared account), for the outlet-scoped "Recent activity" /
+        # transactions ledger. No-op when omitted — the account-level filter
+        # above already disambiguates when a caller wants one specific
+        # account's full history regardless of outlet.
+        outlet_id = resolve_outlet_param(self.request)
+        if outlet_id:
+            qs = qs.filter(Q(account__outlet_id=outlet_id) | Q(account__outlet__isnull=True))
         return qs
 
     def perform_create(self, serializer):
@@ -310,8 +358,12 @@ class StaffCashView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _cash_account(self, request):
+        # Each outlet has its own primary till (see finance.services.
+        # seed_default_accounts_for_outlet) — scoped by outlet, not just
+        # organization, so staff at Outlet B never resolve Outlet A's cash.
+        outlet_id = resolve_outlet_param(request)
         return FinancialAccount.objects.filter(
-            organization_id=resolve_organization_id(request), is_primary_cash=True, is_active=True
+            outlet_id=outlet_id, is_primary_cash=True, is_active=True
         ).first()
 
     def get(self, request):
@@ -319,9 +371,13 @@ class StaffCashView(APIView):
         if not cash:
             return Response({"error": "No primary cash account configured."}, status=404)
 
+        outlet_id = resolve_outlet_param(request)
         others = (
             FinancialAccount.objects
-            .filter(organization_id=resolve_organization_id(request), is_active=True)
+            .filter(
+                Q(outlet_id=outlet_id) | Q(outlet__isnull=True),
+                organization_id=resolve_organization_id(request), is_active=True,
+            )
             .exclude(pk=cash.pk)
             .values("id", "name", "account_type")
         )
@@ -353,9 +409,11 @@ class StaffCashView(APIView):
         if amount <= 0:
             return Response({"error": "Amount must be greater than zero."}, status=400)
 
+        outlet_id = resolve_outlet_param(request)
         try:
             to_account = FinancialAccount.objects.get(
-                pk=to_id, organization_id=resolve_organization_id(request), is_active=True
+                Q(outlet_id=outlet_id) | Q(outlet__isnull=True),
+                pk=to_id, organization_id=resolve_organization_id(request), is_active=True,
             )
         except FinancialAccount.DoesNotExist:
             return Response({"error": "Destination account not found."}, status=400)
@@ -398,8 +456,9 @@ class StaffCashHistoryView(APIView):
         from django.core.paginator import Paginator
         from .models import TransactionType
 
+        outlet_id = resolve_outlet_param(request)
         cash = FinancialAccount.objects.filter(
-            organization_id=resolve_organization_id(request), is_primary_cash=True, is_active=True
+            outlet_id=outlet_id, is_primary_cash=True, is_active=True
         ).first()
         if not cash:
             return Response({"error": "No primary cash account configured."}, status=404)
@@ -453,7 +512,10 @@ class StaffCashHistoryView(APIView):
 
         others = list(
             FinancialAccount.objects
-            .filter(organization_id=resolve_organization_id(request), is_active=True)
+            .filter(
+                Q(outlet_id=outlet_id) | Q(outlet__isnull=True),
+                organization_id=resolve_organization_id(request), is_active=True,
+            )
             .exclude(pk=cash.pk)
             .values("id", "name", "account_type")
         )

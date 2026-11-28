@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { bdt, today } from "@/lib/format";
 import type {
   ChannelBreakdownRow,
@@ -57,6 +58,8 @@ type SortDir = "asc" | "desc";
 type ProdCol = "units_sold" | "gross_revenue" | "cogs" | "gross_profit" | "margin_pct";
 
 export default function ReportsPage() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const [preset, setPreset] = useState<Preset>("this_month");
   const [customStart, setCustomStart] = useState(today().slice(0, 8) + "01");
   const [customEnd, setCustomEnd] = useState(today());
@@ -84,12 +87,13 @@ export default function ReportsPage() {
   const { start, end } = rangeFor(preset, customStart, customEnd);
 
   const load = useCallback(async () => {
+    if (!outlet) return;
     setLoading(true);
     setShrinkage(null);
     setAllProducts(null);
     setProdExpanded(false);
     try {
-      const q = `start=${start}&end=${end}`;
+      const q = `start=${start}&end=${end}&outlet=${outlet}`;
       const [p, prod, ch, tr, pur] = await Promise.all([
         api<Pnl>(`/reports/pnl/?${q}`),
         api<ProductPerformanceResponse>(`/reports/product-performance/?${q}&limit=5`),
@@ -110,13 +114,14 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [start, end]);
+  }, [start, end, outlet]);
 
   async function expandProducts() {
+    if (!outlet) return;
     if (allProducts) { setProdExpanded(true); return; }
     setProdExpandLoading(true);
     try {
-      const q = `start=${start}&end=${end}`;
+      const q = `start=${start}&end=${end}&outlet=${outlet}`;
       const res = await api<ProductPerformanceResponse>(`/reports/product-performance/?${q}`);
       setAllProducts(res.rows);
       setProdExpanded(true);
@@ -127,8 +132,9 @@ export default function ReportsPage() {
 
   // Stock value is always live — no date range
   useEffect(() => {
-    api<StockValueReport>("/reports/stock-value/").then(setStock);
-  }, []);
+    if (!outlet) return;
+    api<StockValueReport>(`/reports/stock-value/?outlet=${outlet}`).then(setStock);
+  }, [outlet]);
 
   useEffect(() => {
     if (preset !== "custom") load();

@@ -217,9 +217,11 @@ function AccountsStep({
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [deleteError, setDeleteError] = useState("");
-  const REQUIRED_NAMES = ["Owner Cash", "Shop Cash", "Supplier Credit"];
-  const defaultAccounts = accounts.filter((a) => REQUIRED_NAMES.includes(a.name));
-  const addedAccounts = accounts.filter((a) => !REQUIRED_NAMES.includes(a.name));
+  // is_protected (Owner Cash, Shop Cash, CP Supplier Credit) rather than a
+  // hardcoded name list — that list drifted stale once the Supplier Credit
+  // account got renamed "CP Supplier Credit" and silently stopped matching.
+  const defaultAccounts = accounts.filter((a) => a.is_protected);
+  const addedAccounts = accounts.filter((a) => !a.is_protected);
 
   async function deleteAddedAccount(id: number) {
     setDeletingId(id);
@@ -415,25 +417,33 @@ function OptionalAccountForm({
   return (
     <div className="flex flex-col gap-2 rounded border border-[#e8dfc8] p-3">
       <p className="font-mono text-[10px] uppercase text-ink-soft">{label}</p>
-      <input
-        className="field-input"
-        placeholder={accountType === "BANK" ? "e.g. Dutch-Bangla Bank" : "e.g. bKash Merchant"}
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-      />
-      <input
-        className="field-input"
-        placeholder="Provider (optional)"
-        value={provider}
-        onChange={(e) => setProvider(e.target.value)}
-      />
-      <input
-        className="field-input"
-        inputMode="decimal"
-        placeholder="Opening balance"
-        value={opening}
-        onChange={(e) => setOpening(e.target.value)}
-      />
+      <label className="flex flex-col gap-1">
+        <span className="field-label">Account name</span>
+        <input
+          className="field-input"
+          placeholder={accountType === "BANK" ? "e.g. Dutch-Bangla Bank" : "e.g. bKash Merchant"}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="field-label">Provider (optional)</span>
+        <input
+          className="field-input"
+          placeholder="e.g. DBBL, bKash"
+          value={provider}
+          onChange={(e) => setProvider(e.target.value)}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="field-label">Opening balance (৳)</span>
+        <input
+          className="field-input"
+          inputMode="decimal"
+          value={opening}
+          onChange={(e) => setOpening(e.target.value)}
+        />
+      </label>
       {error && <p className="font-mono text-[11px] text-chili-deep">{error}</p>}
       <div className="flex gap-2">
         <button className="btn btn-primary flex-1" disabled={busy} onClick={save}>

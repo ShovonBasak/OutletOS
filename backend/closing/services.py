@@ -109,9 +109,13 @@ def sync_cash_payment_entry(closing):
     never computed against a stale prefetch cache the caller might be holding."""
     from finance.models import FinancialAccount
 
+    # Each outlet has its own primary till (see finance.services.
+    # seed_default_accounts_for_outlet) — scoped by outlet, not just
+    # organization, so one outlet's closing never posts into another's cash.
+    outlet_id = closing.outlet_id
     primary_cash = (
-        FinancialAccount.objects.filter(is_primary_cash=True).first()
-        or FinancialAccount.objects.filter(account_type="CASH", is_active=True).first()
+        FinancialAccount.objects.filter(outlet_id=outlet_id, is_primary_cash=True).first()
+        or FinancialAccount.objects.filter(outlet_id=outlet_id, account_type="CASH", is_active=True).first()
     )
     if not primary_cash:
         return
@@ -178,10 +182,16 @@ def record_account_transactions(closing, user):
         channel_totals[receivable.channel] = receivable.reported_amount
 
     for channel, amount in channel_totals.items():
-        if amount <= 0 or not channel.holding_account:
+        if amount <= 0:
+            continue
+        # Foodpanda/Pathao settle PER OUTLET — holding_account_for() resolves
+        # this outlet's own ChannelHoldingAccount override, falling back to
+        # the channel's plain holding_account only if one was never set up.
+        holding_account = channel.holding_account_for(closing.outlet)
+        if not holding_account:
             continue
         finance_services.post_transaction(
-            account=channel.holding_account, transaction_type=TransactionType.SALES_COLLECTION,
+            account=holding_account, transaction_type=TransactionType.SALES_COLLECTION,
             amount=amount, date=closing.closing_date, entered_by=user,
             source_type=SourceType.DAILY_CLOSING, source_id=closing.id,
             note=f"{channel.name} online sales — {closing.closing_date}",
@@ -229,7 +239,7 @@ def record_commission_expenses(closing, user):
 
     category = CostCategory.objects.filter(name="Sales Commission").first()
     cash_account = FinancialAccount.objects.filter(
-        organization_id=closing.outlet.organization_id, is_primary_cash=True,
+        outlet_id=closing.outlet_id, is_primary_cash=True,
     ).first()
 
     for channel in channels_with_commission:
@@ -268,9 +278,10 @@ def post_cash_correction(closing, user, note=""):
     from finance import services as finance_services
     from finance.models import FinancialAccount, SourceType, TransactionType
 
+    outlet_id = closing.outlet_id
     primary_cash = (
-        FinancialAccount.objects.filter(is_primary_cash=True).first()
-        or FinancialAccount.objects.filter(account_type="CASH", is_active=True).first()
+        FinancialAccount.objects.filter(outlet_id=outlet_id, is_primary_cash=True).first()
+        or FinancialAccount.objects.filter(outlet_id=outlet_id, account_type="CASH", is_active=True).first()
     )
     if not primary_cash:
         return None
@@ -351,9 +362,10 @@ def mark_channel_settlement_received(
     from finance.models import AccountTransaction, SourceType
 
     channel = settlement.channel
-    if received_amount and not channel.holding_account:
+    holding_account = channel.holding_account_for(settlement.outlet)
+    if received_amount and not holding_account:
         raise ValueError(
-            f"{channel.name} has no holding account configured — "
+            f"{channel.name} has no holding account configured for {settlement.outlet} — "
             "set one in Settings → Sales channels before recording a receipt."
         )
     if received_amount and not deposit_account:
@@ -379,7 +391,7 @@ def mark_channel_settlement_received(
 
     if received_amount:
         finance_services.post_transfer_pair(
-            from_account=channel.holding_account, to_account=deposit_account,
+            from_account=holding_account, to_account=deposit_account,
             amount=received_amount, date=received_date, entered_by=user,
             source_type=SourceType.CHANNEL_SETTLEMENT, source_id=settlement.id,
             note_out=f"{channel.name} settlement {settlement.period_start}–{settlement.period_end}",

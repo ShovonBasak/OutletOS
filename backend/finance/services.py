@@ -23,8 +23,9 @@ from decimal import Decimal
 
 from django.db import transaction as db_transaction
 from django.db.models import F, Q, Sum
+from django.utils import timezone
 
-from .models import AccountTransaction, FinancialAccount
+from .models import AccountRoleAccess, AccountTransaction, AccountType, FinancialAccount
 
 
 def _post_locked(account, *, transaction_type, amount, date, entered_by,
@@ -140,3 +141,65 @@ def rebuild_account_balances(account_id) -> dict:
                 to_update, ["balance_before", "balance_after"], batch_size=500
             )
     return {"account_id": account_id, "checked": checked, "changed": len(to_update)}
+
+
+def seed_default_accounts_for_outlet(outlet) -> list:
+    """Create THIS OUTLET's own Owner Cash / Shop Cash / CP Supplier Credit,
+    plus (per active Direct-to-account sales channel) its own channel
+    holding account — called automatically the moment an outlet is created
+    (see catalog.views.OutletViewSet.perform_create), and also exposed as
+    FinancialAccountViewSet.create-defaults for the onboarding wizard /
+    manual re-trigger.
+
+    None of these are shared across outlets: each physical location has its
+    own till, its own supplier-credit line, and its own Foodpanda/Pathao
+    payout (those platforms settle per registered outlet, not once for the
+    whole organization) — see FinancialAccount.outlet's own docstring and
+    ChannelHoldingAccount. is_primary_cash is enforced unique per (org,
+    outlet) — see FinancialAccountViewSet.partial_update — so each outlet
+    gets its own primary till without fighting another outlet's for the flag.
+
+    Idempotent — safe to call more than once for the same outlet (e.g. the
+    onboarding wizard resuming after a page refresh)."""
+    from sales.models import ChannelHoldingAccount, SalesChannel, SettlementType
+
+    org = outlet.organization
+    today = timezone.localdate()
+
+    defaults = [
+        {"name": "Owner Cash", "account_type": AccountType.CASH, "is_primary_cash": False, "staff_access": False},
+        {"name": "Shop Cash", "account_type": AccountType.CASH, "is_primary_cash": True, "staff_access": True},
+        {"name": "CP Supplier Credit", "account_type": AccountType.SUPPLIER_CREDIT, "is_primary_cash": False, "staff_access": True},
+    ]
+    created = []
+    for d in defaults:
+        account, _ = FinancialAccount.objects.get_or_create(
+            organization=org, outlet=outlet,
+            account_type=d["account_type"], name=d["name"],
+            defaults={
+                "opening_balance": Decimal("0"),
+                "opening_balance_date": today,
+                "is_primary_cash": d["is_primary_cash"],
+                "is_protected": True,
+            },
+        )
+        created.append(account)
+        if d["staff_access"]:
+            AccountRoleAccess.objects.get_or_create(role="STAFF", account=account)
+
+    for channel in SalesChannel.objects.filter(
+        organization=org, settlement_type=SettlementType.DIRECT_TO_ACCOUNT,
+    ):
+        if ChannelHoldingAccount.objects.filter(channel=channel, outlet=outlet).exists():
+            continue
+        holding, _ = FinancialAccount.objects.get_or_create(
+            organization=org, outlet=outlet, account_type=AccountType.SALES_CHANNEL,
+            name=f"{channel.name} Holding",
+            defaults={"opening_balance": Decimal("0"), "opening_balance_date": today, "is_protected": True},
+        )
+        ChannelHoldingAccount.objects.get_or_create(
+            channel=channel, outlet=outlet, defaults={"account": holding},
+        )
+        created.append(holding)
+
+    return created

@@ -345,6 +345,13 @@ class TenantApplication(models.Model):
     that's the first step of the new owner's onboarding wizard."""
 
     org_name = models.CharField(max_length=120)
+    # The applicant's stated plan at signup — shown as a live price estimate
+    # on the /apply form and surfaced to the admin reviewing this
+    # application. Purely a quote: it's never copied onto Organization and
+    # never gates anything — actual billing (see billing.models) is metered
+    # off however many Outlet rows the owner actually creates and keeps
+    # active, counted fresh each billing period.
+    requested_outlet_count = models.PositiveIntegerField(default=1)
     owner_name = models.CharField(max_length=120)
     owner_phone = models.CharField(max_length=20)
     # Hashed once at submit time via django.contrib.auth.hashers.make_password —

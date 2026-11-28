@@ -40,10 +40,14 @@ class CommissionExpenseTests(APITestCase):
             phone="01700000502", password="x", name="Staff", role="STAFF",
             outlet=self.outlet, organization=self.org,
         )
+        # Defensive, same as test_cash_sync_on_submit.py: make sure no
+        # leftover is_primary_cash row from elsewhere could be mistaken for
+        # this org's own primary cash account.
+        FinancialAccount.objects.filter(is_primary_cash=True).update(is_primary_cash=False)
         self.shop_cash = FinancialAccount.objects.create(
             account_type="CASH", name="Shop Cash", is_primary_cash=True,
             opening_balance=Decimal("1000"), opening_balance_date=datetime.date(2026, 1, 1),
-            organization=self.org,
+            organization=self.org, outlet=self.outlet,
         )
         self.foodi = SalesChannel.objects.create(
             name="Foodi", settlement_type=SettlementType.COLLECTED_AT_OUTLET,
@@ -84,8 +88,20 @@ class CommissionExpenseTests(APITestCase):
         self.assertEqual(expense.paid_from_account_id, self.shop_cash.id)
         self.assertIn("Foodi", expense.description)
 
+        # Opening 1000 + the day's full gross cash collection (500, since
+        # Collected-at-outlet channels are collected in full — see
+        # test_net_amount_is_full_gross_for_collected_at_outlet) − the 90
+        # commission expense = 1410. (Previously asserted 910 here — that
+        # number was quietly wrong: closing/services.py's primary-cash
+        # lookup used to run with no organization filter at all, so in a
+        # real multi-org environment the +500 SALES_COLLECTION leg could
+        # silently land on a DIFFERENT organization's cash account instead
+        # of this test's own `self.shop_cash`, while only the commission
+        # expense (already correctly org-scoped) hit the right one. 910 was
+        # "1000 − 90" with the +500 missing — the bug made the number look
+        # plausible instead of catching the cross-org leak.)
         self.shop_cash.refresh_from_db()
-        self.assertEqual(self.shop_cash.current_balance, Decimal("910.00"))
+        self.assertEqual(self.shop_cash.current_balance, Decimal("1410.00"))
 
     def test_resubmitting_does_not_duplicate_the_commission_expense(self):
         closing, _ = self._submit_closing(datetime.date(2026, 2, 1), self.foodi, Decimal("500"))
@@ -93,7 +109,7 @@ class CommissionExpenseTests(APITestCase):
 
         self.assertEqual(Expense.objects.filter(outlet=self.outlet, is_deleted=False).count(), 1)
         self.shop_cash.refresh_from_db()
-        self.assertEqual(self.shop_cash.current_balance, Decimal("910.00"))
+        self.assertEqual(self.shop_cash.current_balance, Decimal("1410.00"))
 
     def test_zero_commission_rate_creates_no_expense(self):
         self.foodi.commission_rate = Decimal("0")

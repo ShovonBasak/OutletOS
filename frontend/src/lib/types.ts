@@ -21,6 +21,7 @@ export type TenantApplicationStatus = "PENDING" | "APPROVED" | "REJECTED";
 export interface TenantApplication {
   id: number;
   org_name: string;
+  requested_outlet_count: number;
   owner_name: string;
   owner_phone: string;
   status: TenantApplicationStatus;
@@ -30,6 +31,24 @@ export interface TenantApplication {
   reviewed_at: string | null;
   rejection_reason: string;
   created_organization: number | null;
+}
+
+export type SubscriptionInvoiceStatus = "PENDING" | "PAID";
+
+export interface SubscriptionInvoice {
+  id: number;
+  organization: number;
+  organization_name: string;
+  period_start: string;
+  period_end: string;
+  outlet_count: number;
+  price_per_outlet: string;
+  amount: string;
+  status: SubscriptionInvoiceStatus;
+  generated_at: string;
+  paid_at: string | null;
+  marked_paid_by: number | null;
+  marked_paid_by_name: string | null;
 }
 
 export interface Outlet {
@@ -752,6 +771,9 @@ export type AccountType = "BANK" | "MOBILE_WALLET" | "CASH" | "SUPPLIER_CREDIT" 
 export interface FinancialAccount {
   id: number;
   outlet: number | null;
+  /** null when `outlet` is null — the account is shared across every outlet
+   * in the organization rather than limited to one. */
+  outlet_name: string | null;
   account_type: AccountType;
   account_type_display: string;
   name: string;
@@ -761,6 +783,14 @@ export interface FinancialAccount {
   is_active: boolean;
   is_primary_cash: boolean;
   accepts_customer_payments: boolean;
+  /** Core account the organization always needs (Owner Cash, Shop Cash, CP
+   * Supplier Credit) — can be deactivated but the API will refuse to delete
+   * it. System-set, not owner-editable. */
+  is_protected: boolean;
+  /** Whether DELETE would currently succeed — false while is_protected, or
+   * the account has ledger history, or it's an active sales channel's
+   * holding account. Deactivating is always allowed regardless. */
+  can_delete: boolean;
   current_balance: string;
 }
 

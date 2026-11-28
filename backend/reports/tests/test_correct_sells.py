@@ -43,7 +43,7 @@ class CorrectSellsCashStockTests(APITestCase):
 
         FinancialAccount.objects.filter(is_primary_cash=True).update(is_primary_cash=False)
         self.cash = FinancialAccount.objects.create(
-            organization=self.org,
+            organization=self.org, outlet=self.outlet,
             account_type="CASH", name="Test Cash", is_primary_cash=True,
             opening_balance=Decimal("10000"), opening_balance_date=datetime.date(2026, 1, 1),
         )

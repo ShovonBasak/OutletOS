@@ -44,6 +44,15 @@ class SalesChannel(models.Model):
     # transfers out of it into wherever the payout landed (mark_channel_settlement_received).
     # Optional — COLLECTED_AT_OUTLET channels don't need one since that cash is
     # already part of the day's normal cash/payments math.
+    #
+    # This is a fallback only. Foodpanda/Pathao actually settle PER OUTLET
+    # (a platform payout is for one registered branch, not the whole org),
+    # so the real holding account for a given outlet is looked up via
+    # ChannelHoldingAccount first — see holding_account_for() below. This
+    # field only still matters for an org that hasn't got a per-outlet
+    # override configured (shouldn't happen for a new outlet, since
+    # finance.services.seed_default_accounts_for_outlet creates one
+    # automatically — see that function's docstring).
     holding_account = models.ForeignKey(
         "finance.FinancialAccount", on_delete=models.SET_NULL, null=True, blank=True,
         related_name="sales_channels",
@@ -59,6 +68,40 @@ class SalesChannel(models.Model):
     @property
     def is_walk_in(self):
         return self.name.lower() in ("walk-in", "walkin", "walk in", "counter")
+
+    def holding_account_for(self, outlet):
+        """The account this channel's revenue should post to FOR THIS OUTLET
+        — the per-outlet override (ChannelHoldingAccount) if one exists,
+        else the plain `holding_account` fallback above."""
+        link = self.outlet_holding_accounts.filter(outlet=outlet).select_related("account").first()
+        if link:
+            return link.account
+        return self.holding_account
+
+
+class ChannelHoldingAccount(models.Model):
+    """Per-outlet override of SalesChannel.holding_account. Foodpanda/Pathao
+    pay out separately for each registered outlet, not once for the whole
+    organization, even though the SalesChannel itself (commission rate,
+    menu mapping, pricing) is one shared org-wide row — so "where does this
+    channel's money sit" needs outlet-level granularity that the channel
+    model itself deliberately doesn't have."""
+
+    channel = models.ForeignKey(
+        SalesChannel, on_delete=models.CASCADE, related_name="outlet_holding_accounts",
+    )
+    outlet = models.ForeignKey(
+        "catalog.Outlet", on_delete=models.CASCADE, related_name="channel_holding_accounts",
+    )
+    account = models.ForeignKey(
+        "finance.FinancialAccount", on_delete=models.CASCADE, related_name="channel_holding_for",
+    )
+
+    class Meta:
+        unique_together = ("channel", "outlet")
+
+    def __str__(self):
+        return f"{self.channel} @ {self.outlet} → {self.account}"
 
 
 class ChannelIntegration(models.Model):

@@ -29,6 +29,25 @@ class SubmitTests(APITestCase):
         self.assertNotIn("password_hash", resp.data)
         self.assertNotIn("password", resp.data)
 
+    def test_requested_outlet_count_defaults_to_one_and_is_stored(self):
+        client = APIClient()
+        resp = client.post("/api/tenant-applications/submit/", {
+            "org_name": "Golden Bucket", "owner_name": "Rahim Uddin",
+            "owner_phone": "01711111116", "owner_password": "correcthorse",
+        }, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        app = TenantApplication.objects.get(owner_phone="01711111116")
+        self.assertEqual(app.requested_outlet_count, 1)
+
+        resp = client.post("/api/tenant-applications/submit/", {
+            "org_name": "Golden Bucket", "owner_name": "Rahim Uddin",
+            "owner_phone": "01711111117", "owner_password": "correcthorse",
+            "requested_outlet_count": 3,
+        }, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        app = TenantApplication.objects.get(owner_phone="01711111117")
+        self.assertEqual(app.requested_outlet_count, 3)
+
     def test_short_password_rejected(self):
         client = APIClient()
         resp = client.post("/api/tenant-applications/submit/", {

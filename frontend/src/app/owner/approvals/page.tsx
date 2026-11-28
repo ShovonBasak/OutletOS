@@ -3,28 +3,34 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { shortDate } from "@/lib/format";
 import { StockInInvoiceRow } from "@/components/StockInInvoiceRow";
 import type { DailyClosing, FinancialAccount, Paginated, StockInRecord } from "@/lib/types";
 
 export default function ApprovalsHub() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const [pendingStockIns, setPendingStockIns] = useState<StockInRecord[]>([]);
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [reviewClosings, setReviewClosings] = useState<DailyClosing[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
 
   async function refresh() {
+    if (!outlet) return;
     const [si, cl] = await Promise.all([
-      api<Paginated<StockInRecord>>("/stock-in/?status=PENDING"),
-      api<Paginated<DailyClosing>>("/daily-closings/?status=SUBMITTED"),
+      api<Paginated<StockInRecord>>(`/stock-in/?status=PENDING&outlet=${outlet}`),
+      api<Paginated<DailyClosing>>(`/daily-closings/?status=SUBMITTED&outlet=${outlet}`),
     ]);
     setPendingStockIns(si.results);
     setReviewClosings(cl.results);
   }
   useEffect(() => {
+    if (!outlet) return;
     refresh();
-    api<Paginated<FinancialAccount>>("/financial-accounts/").then((acc) => setAccounts(acc.results));
-  }, []);
+    api<Paginated<FinancialAccount>>(`/financial-accounts/?outlet=${outlet}`).then((acc) => setAccounts(acc.results));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outlet]);
 
   async function actStockIn(id: number, action: "approve" | "reject" | "delete", accountId?: number | null) {
     setBusy(`si-${id}`);

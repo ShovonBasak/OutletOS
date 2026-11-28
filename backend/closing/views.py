@@ -464,9 +464,10 @@ class DailyClosingViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
         self._guard_editable(closing)
         recompute_closing(closing)
 
+        outlet_id = closing.outlet_id
         primary_cash = (
-            FinancialAccount.objects.filter(is_primary_cash=True).first()
-            or FinancialAccount.objects.filter(account_type="CASH", is_active=True).first()
+            FinancialAccount.objects.filter(outlet_id=outlet_id, is_primary_cash=True).first()
+            or FinancialAccount.objects.filter(outlet_id=outlet_id, account_type="CASH", is_active=True).first()
         )
 
         # Rebuild non-cash entries from scratch (handles deletions cleanly).

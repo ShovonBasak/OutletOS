@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api, ApiError } from "@/lib/api";
+import { bdt2 } from "@/lib/format";
 import { Brand } from "@/components/Brand";
 
 export default function ApplyPage() {
   const [orgName, setOrgName] = useState("");
+  const [outletCount, setOutletCount] = useState("1");
+  const [pricePerOutlet, setPricePerOutlet] = useState<number | null>(null);
   const [ownerName, setOwnerName] = useState("");
   const [ownerPhone, setOwnerPhone] = useState("");
   const [password, setPassword] = useState("");
@@ -14,6 +17,15 @@ export default function ApplyPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+
+  useEffect(() => {
+    api<{ price_per_outlet_bdt: string }>("/billing/pricing/")
+      .then((p) => setPricePerOutlet(Number(p.price_per_outlet_bdt)))
+      .catch(() => {});
+  }, []);
+
+  const outletCountNum = Math.max(1, Math.round(Number(outletCount) || 1));
+  const estimatedMonthly = pricePerOutlet !== null ? pricePerOutlet * outletCountNum : null;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -38,6 +50,7 @@ export default function ApplyPage() {
         method: "POST",
         body: JSON.stringify({
           org_name: orgName.trim(),
+          requested_outlet_count: outletCountNum,
           owner_name: ownerName.trim(),
           owner_phone: ownerPhone.trim(),
           owner_password: password,
@@ -92,6 +105,22 @@ export default function ApplyPage() {
                   onChange={(e) => setOrgName(e.target.value)}
                   placeholder="e.g. Golden Bucket Fried Chicken"
                 />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="field-label">How many outlets do you plan to run?</span>
+                <input
+                  className="field-input"
+                  type="number"
+                  min={1}
+                  inputMode="numeric"
+                  value={outletCount}
+                  onChange={(e) => setOutletCount(e.target.value)}
+                />
+                <span className="font-mono text-[11px] text-ink-soft">
+                  {estimatedMonthly !== null
+                    ? `Est. ${bdt2(estimatedMonthly)} / month (${outletCountNum} × ${bdt2(pricePerOutlet!)}). Billing scales with however many outlets are active — turning one off lowers next month's bill automatically.`
+                    : "Pricing is per active outlet, billed monthly."}
+                </span>
               </label>
               <label className="flex flex-col gap-1">
                 <span className="field-label">Your name</span>

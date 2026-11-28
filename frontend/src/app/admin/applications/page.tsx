@@ -62,7 +62,8 @@ export default function TenantApplicationsPage() {
             <span className="stamp stamp-pending rotate-0">Pending</span>
           </div>
           <div className="qmeta">
-            {app.owner_name} · {app.owner_phone} · applied {shortDate(app.submitted_at)}
+            {app.owner_name} · {app.owner_phone} · {app.requested_outlet_count} outlet
+            {app.requested_outlet_count === 1 ? "" : "s"} · applied {shortDate(app.submitted_at)}
           </div>
           <div className="qbtns">
             <button

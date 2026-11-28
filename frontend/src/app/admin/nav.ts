@@ -21,6 +21,7 @@ export const ADMIN_NAV: NavGroup[] = [
     items: [
       { href: "/admin/organizations", label: "Organizations" },
       { href: "/admin/applications",  label: "Tenant applications" },
+      { href: "/admin/billing",       label: "Billing" },
     ],
   },
   {
@@ -74,7 +75,7 @@ export const ADMIN_MOBILE_TABS: MobileTab[] = [
 ];
 
 const TAB_GROUPS: Array<{ tab: string; prefixes: string[] }> = [
-  { tab: "/admin/organizations", prefixes: ["/admin/organizations", "/admin/applications"] },
+  { tab: "/admin/organizations", prefixes: ["/admin/organizations", "/admin/applications", "/admin/billing"] },
   { tab: "/admin/products", prefixes: ["/admin/products", "/admin/setup"] },
   { tab: "/admin/settings/cost-categories", prefixes: ["/admin/settings"] },
 ];

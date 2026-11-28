@@ -257,6 +257,7 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
         # anything else (or an unreadable letterhead) defaults to Shop Cash.
         # Only when nothing's already chosen — never overrides a manual pick.
         if not record.paid_from_account_id:
+            from django.db.models import Q
             from finance.models import FinancialAccount
 
             import re
@@ -266,16 +267,21 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
             # "C.P Bangladesh" / "C.P. Bangladesh", and "cp" wouldn't match
             # against "c.p bangladesh" as a plain substring.
             is_cp = "cp" in re.sub(r"[^a-z0-9]", "", supplier_name.lower())
-            org_id = record.outlet.organization_id
+            # This outlet's own supplier-credit / cash account — see
+            # finance.services.seed_default_accounts_for_outlet (neither is
+            # shared across outlets); the shared-OR clause stays only as a
+            # defensive fallback for any pre-existing shared data.
+            outlet_id = record.outlet_id
             account = None
             if is_cp:
                 account = FinancialAccount.objects.filter(
-                    organization_id=org_id, account_type="SUPPLIER_CREDIT",
-                    is_active=True, name__icontains="CP",
+                    Q(outlet_id=outlet_id) | Q(outlet__isnull=True),
+                    account_type="SUPPLIER_CREDIT", is_active=True, name__icontains="CP",
                 ).first()
             if not account:
                 account = FinancialAccount.objects.filter(
-                    organization_id=org_id, is_primary_cash=True, is_active=True,
+                    Q(outlet_id=outlet_id) | Q(outlet__isnull=True),
+                    is_primary_cash=True, is_active=True,
                 ).first()
             if account:
                 record.paid_from_account = account

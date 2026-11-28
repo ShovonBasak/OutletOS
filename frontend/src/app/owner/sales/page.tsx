@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { bdt, today } from "@/lib/format";
 import type { DailyClosing, Paginated } from "@/lib/types";
 
@@ -15,6 +16,8 @@ interface ProductAgg {
 }
 
 export default function SalesReportPage() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const weekAgo = (() => {
     const d = new Date();
     d.setDate(d.getDate() - 6);
@@ -27,8 +30,9 @@ export default function SalesReportPage() {
   const [closings, setClosings] = useState<DailyClosing[]>([]);
 
   useEffect(() => {
-    api<Paginated<DailyClosing>>("/daily-closings/?expand=full").then((d) => setClosings(d.results));
-  }, []);
+    if (!outlet) return;
+    api<Paginated<DailyClosing>>(`/daily-closings/?expand=full&outlet=${outlet}`).then((d) => setClosings(d.results));
+  }, [outlet]);
 
   const agg = useMemo(() => {
     const map = new Map<string, ProductAgg>();

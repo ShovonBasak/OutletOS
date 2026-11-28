@@ -43,7 +43,7 @@ class CashSyncOnSubmitTests(APITestCase):
         self.cash = FinancialAccount.objects.create(
             account_type="CASH", name="Test Cash", is_primary_cash=True,
             opening_balance=Decimal("12000"), opening_balance_date=datetime.date(2026, 1, 1),
-            organization=self.org,
+            organization=self.org, outlet=self.outlet,
         )
         self.channel = SalesChannel.objects.create(
             name="Foodi", settlement_type=SettlementType.COLLECTED_AT_OUTLET, organization=self.org,

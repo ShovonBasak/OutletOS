@@ -46,8 +46,12 @@ function Avatar({
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
-export function UserMenu() {
+export function UserMenu({ variant = "mobile" }: { variant?: "mobile" | "desktop" }) {
   const { user, logout, setUser, isOwner, actingAsStaff, enterStaffView } = useAuth();
+  // Desktop already has its own always-visible outlet switcher in the
+  // sidebar (components/OutletSwitcher.tsx) — don't duplicate "Switch
+  // outlet" inside this menu for that variant. Mobile has no equivalent, so
+  // it keeps the entry exactly as before.
   const { outlets, selectedOutlet, selectOutlet } = useOwnerOutlet();
   const router = useRouter();
   const [sheet, setSheet] = useState<Sheet>("closed");
@@ -158,14 +162,25 @@ export function UserMenu() {
 
   return (
     <>
-      {/* ── Trigger chip ── */}
+      {/* ── Trigger chip — dark pill on the mobile chrome header, light pill
+          on the desktop top bar (different background behind each). ── */}
       <button
         onClick={openMenu}
-        className="flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 pl-1 pr-3 py-1 transition-colors active:bg-white/20"
+        className={
+          variant === "desktop"
+            ? "flex items-center gap-1.5 rounded-full border border-[#d8cdb0] bg-paper pl-1 pr-3 py-1 transition-colors hover:border-chrome/40"
+            : "flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 pl-1 pr-3 py-1 transition-colors active:bg-white/20"
+        }
         aria-label="Open user menu"
       >
         <Avatar user={user} size="sm" />
-        <span className="font-mono text-[11px] font-semibold uppercase tracking-wide text-white/90">
+        <span
+          className={
+            variant === "desktop"
+              ? "font-mono text-[11px] font-semibold uppercase tracking-wide text-ink"
+              : "font-mono text-[11px] font-semibold uppercase tracking-wide text-white/90"
+          }
+        >
           {firstWord(user.name)}
         </span>
       </button>
@@ -218,7 +233,7 @@ export function UserMenu() {
               <span className="text-ink-soft/40">›</span>
             </button>
 
-            {isOwner && outlets.length > 1 && (
+            {variant !== "desktop" && isOwner && outlets.length > 1 && (
               <button onClick={() => setSheet("outlet")} className="flex items-center gap-4 px-5 py-4 text-left transition-colors active:bg-[#f5f0e8]">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-chrome/10 text-[18px]">⌂</span>
                 <div className="flex-1 min-w-0">

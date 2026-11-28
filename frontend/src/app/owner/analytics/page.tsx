@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { bdt } from "@/lib/format";
 import type { DashboardData, DashboardProductRow, Pnl, ProductPerformanceResponse } from "@/lib/types";
 
@@ -421,6 +422,8 @@ function Legend() {
 // ── Main dashboard ────────────────────────────────────────────────────────────
 
 export default function OwnerDashboard() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const [period, setPeriod] = useState<Period>("30d");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd]     = useState("");
@@ -432,23 +435,25 @@ export default function OwnerDashboard() {
   const [prodExpandLoading, setProdExpandLoading] = useState(false);
 
   const load = useCallback(async () => {
+    if (!outlet) return;
     setLoading(true);
     setData(null);
     setAllProducts(null);
     setProdExpanded(false);
     try {
-      const d = await api<DashboardData>(`/reports/dashboard/?start=${range.start}&end=${range.end}`);
+      const d = await api<DashboardData>(`/reports/dashboard/?start=${range.start}&end=${range.end}&outlet=${outlet}`);
       setData(d);
     } finally {
       setLoading(false);
     }
-  }, [range]);
+  }, [range, outlet]);
 
   async function expandProducts() {
+    if (!outlet) return;
     if (allProducts) { setProdExpanded(true); return; }
     setProdExpandLoading(true);
     try {
-      const q = `start=${range.start}&end=${range.end}`;
+      const q = `start=${range.start}&end=${range.end}&outlet=${outlet}`;
       const res = await api<ProductPerformanceResponse>(`/reports/product-performance/?${q}`);
       setAllProducts(res.rows.map(r => ({
         product_name: r.product_name,

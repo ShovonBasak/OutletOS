@@ -163,6 +163,7 @@ class TenantApplicationViewSet(viewsets.ModelViewSet):
 
         application = TenantApplication.objects.create(
             org_name=data["org_name"],
+            requested_outlet_count=data["requested_outlet_count"],
             owner_name=data["owner_name"],
             owner_phone=data["owner_phone"],
             password_hash=make_password(data["owner_password"]),
@@ -232,6 +233,17 @@ class OutletViewSet(OrganizationOwnedMixin, viewsets.ModelViewSet):
     queryset = Outlet.objects.all()
     serializer_class = OutletSerializer
     permission_classes = [IsOwnerOrReadOnly]
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        # Every outlet gets its own Owner Cash / Shop Cash / CP Supplier
+        # Credit / channel holding accounts the moment it exists — see
+        # finance.services.seed_default_accounts_for_outlet for why none of
+        # these are shared across outlets. Covers both the onboarding
+        # wizard's first outlet and any outlet added later (Team & outlets
+        # → Add outlet) — neither path needs its own "create accounts" step.
+        from finance.services import seed_default_accounts_for_outlet
+        seed_default_accounts_for_outlet(serializer.instance)
 
 
 class ProductViewSet(viewsets.ModelViewSet):

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { Stamp } from "@/components/Stamp";
 import { bdt, shortDate } from "@/lib/format";
 import type { DailyClosing, Paginated } from "@/lib/types";
@@ -25,19 +26,22 @@ function varianceNote(c: DailyClosing): { text: string; flagged: boolean } {
 }
 
 export default function ClosingsApprovals() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const [closings, setClosings] = useState<DailyClosing[]>([]);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState<number | null>(null);
 
   async function refresh() {
-    const qs = status ? `?status=${status}&expand=full` : "?expand=full";
+    if (!outlet) return;
+    const qs = status ? `?status=${status}&expand=full&outlet=${outlet}` : `?expand=full&outlet=${outlet}`;
     const d = await api<Paginated<DailyClosing>>(`/daily-closings/${qs}`);
     setClosings(d.results);
   }
   useEffect(() => {
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
+  }, [status, outlet]);
 
   async function lock(id: number) {
     setBusy(id);

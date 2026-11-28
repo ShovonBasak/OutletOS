@@ -94,7 +94,8 @@ export default function ExpensesPage() {
   }
 
   async function refreshAccounts() {
-    const d = await api<Paginated<FinancialAccount>>("/financial-accounts/");
+    if (!outlet) return;
+    const d = await api<Paginated<FinancialAccount>>(`/financial-accounts/?outlet=${outlet}`);
     // Holding accounts aren't a payment method — their balance is posted
     // automatically from online sales, never spent out of manually.
     const payable = d.results.filter((a) => a.account_type !== "SALES_CHANNEL");
@@ -113,7 +114,7 @@ export default function ExpensesPage() {
     refreshCategories();
     refreshAccounts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [outlet]);
 
   // Any filter change goes back to page 1 — a stale page number from a wider
   // result set could otherwise land past the end of a narrower one.

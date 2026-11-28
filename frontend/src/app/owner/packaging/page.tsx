@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { bdt, today } from "@/lib/format";
 import type { PackagingReport } from "@/lib/types";
 
@@ -18,13 +19,16 @@ function rangeFor(period: Period): { start: string; end: string } {
 }
 
 export default function PackagingReportPage() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const [period, setPeriod] = useState<Period>("month");
   const [report, setReport] = useState<PackagingReport | null>(null);
 
   useEffect(() => {
+    if (!outlet) return;
     const { start, end } = rangeFor(period);
-    api<PackagingReport>(`/reports/packaging/?start=${start}&end=${end}`).then(setReport);
-  }, [period]);
+    api<PackagingReport>(`/reports/packaging/?start=${start}&end=${end}&outlet=${outlet}`).then(setReport);
+  }, [period, outlet]);
 
   return (
     <div className="flex flex-col gap-4">

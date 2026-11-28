@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { bdt, today } from "@/lib/format";
 import type { Pnl, ShrinkageDetail } from "@/lib/types";
 
@@ -63,6 +64,8 @@ const PRESETS: { value: Preset; label: string }[] = [
 ];
 
 export default function PnlPage() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const [preset, setPreset] = useState<Preset>("this_month");
   const [customStart, setCustomStart] = useState(today().slice(0, 8) + "01");
   const [customEnd, setCustomEnd] = useState(today());
@@ -74,10 +77,11 @@ export default function PnlPage() {
   const { start, end } = rangeFor(preset, customStart, customEnd);
 
   const load = useCallback(async () => {
+    if (!outlet) return;
     setLoading(true);
     setShrinkage(null);
     try {
-      const q = `start=${start}&end=${end}`;
+      const q = `start=${start}&end=${end}&outlet=${outlet}`;
       const data = await api<Pnl>(`/reports/pnl/?${q}`);
       setPnl(data);
       api<ShrinkageDetail>(`/reports/shrinkage-detail/?${q}`)
@@ -86,7 +90,7 @@ export default function PnlPage() {
     } finally {
       setLoading(false);
     }
-  }, [start, end]);
+  }, [start, end, outlet]);
 
   useEffect(() => {
     if (preset !== "custom") load();

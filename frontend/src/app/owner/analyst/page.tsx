@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -94,6 +95,8 @@ function bdt(n: number): string {
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function AnalystPage() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const deliveryOptions = nextDeliveryDates(5);
   const [selectedIso, setSelectedIso] = useState(toIso(deliveryOptions[0]));
   const [result, setResult] = useState<OrderResult | null>(null);
@@ -102,16 +105,19 @@ export default function AnalystPage() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    if (!outlet) return;
     fetchSuggestion(selectedIso);
-  }, [selectedIso]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedIso, outlet]);
 
   async function fetchSuggestion(iso: string) {
+    if (!outlet) return;
     setLoading(true);
     setError(null);
     setCopied(false);
     try {
       const data = await api<OrderResult>(
-        `/analyst/order-suggestion/?delivery_date=${iso}`
+        `/analyst/order-suggestion/?delivery_date=${iso}&outlet=${outlet}`
       );
       setResult(data);
     } catch {

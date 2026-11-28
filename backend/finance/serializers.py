@@ -9,14 +9,39 @@ from .models import (
 class FinancialAccountSerializer(serializers.ModelSerializer):
     current_balance = serializers.ReadOnlyField()
     account_type_display = serializers.CharField(source="get_account_type_display", read_only=True)
+    # None/"" means `outlet` is null — shared across every outlet in the
+    # organization (see FinancialAccountViewSet.get_queryset for how that's
+    # actually enforced, not just a display label).
+    outlet_name = serializers.CharField(source="outlet.name", read_only=True, default=None)
+    # Whether DELETE would currently succeed — mirrors
+    # FinancialAccountViewSet.perform_destroy exactly, so the UI can hide/
+    # disable the delete action instead of letting the owner hit a 400.
+    # Deactivating (is_active=False) is always allowed regardless of this.
+    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = FinancialAccount
         fields = [
-            "id", "outlet", "account_type", "account_type_display", "name", "provider",
+            "id", "outlet", "outlet_name", "account_type", "account_type_display", "name", "provider",
             "opening_balance", "opening_balance_date", "is_active", "is_primary_cash",
-            "accepts_customer_payments", "current_balance",
+            "accepts_customer_payments", "is_protected", "can_delete", "current_balance",
         ]
+        read_only_fields = ["is_protected"]
+
+    def get_can_delete(self, obj):
+        if obj.is_protected:
+            return False
+        has_history = (
+            obj.transactions.exists()
+            or obj.transfers_out.exists()
+            or obj.transfers_in.exists()
+            or obj.capital_transactions.exists()
+            or obj.daily_payments.exists()
+            or obj.channel_settlements_received.exists()
+        )
+        if has_history:
+            return False
+        return not obj.sales_channels.filter(is_active=True).exists()
 
     def validate(self, attrs):
         accepts = attrs.get(

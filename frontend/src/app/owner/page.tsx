@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { DatePicker } from "@/components/DatePicker";
 import { pushPermissionState, subscribeToPush } from "@/lib/push";
 import { bdt, bdtD, shortDate, today, timeOf } from "@/lib/format";
@@ -148,6 +149,8 @@ function KpiPill({
 // ── main page ─────────────────────────────────────────────────────────────────
 
 export default function OwnerHome() {
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const [date, setDate] = useState(today());
   const [data, setData] = useState<DayOverview | null>(null);
   const [periodicLevels, setPeriodicLevels] = useState<PackagingLevel[]>([]);
@@ -168,22 +171,27 @@ export default function OwnerHome() {
   }, []);
 
   const fetchData = useCallback(async () => {
+    if (!outlet) return;
     const [d, pl] = await Promise.all([
-      api<DayOverview>(`/reports/day-overview/?date=${date}`),
-      api<PackagingLevel[]>(`/periodic-stock-checks/levels/`),
+      api<DayOverview>(`/reports/day-overview/?date=${date}&outlet=${outlet}`),
+      api<PackagingLevel[]>(`/periodic-stock-checks/levels/?outlet=${outlet}`),
     ]);
     setData(d);
     setPeriodicLevels(pl);
     setLastLoadedAt(new Date());
-  }, [date]);
+  }, [date, outlet]);
 
-  // Switching days (or the very first mount) — clear the old day's data and
-  // show the full-page loading state while the new one comes in.
+  // Switching days, switching outlets (or the very first mount) — clear the
+  // old day's data and show the full-page loading state while the new one
+  // comes in. Waits for `outlet` to resolve (useOwnerOutlet loads it
+  // asynchronously) rather than firing once with no outlet param — for a
+  // multi-outlet org that has no single-outlet fallback to resolve to.
   useEffect(() => {
+    if (!outlet) return;
     setLoading(true);
     setData(null);
     fetchData().finally(() => setLoading(false));
-  }, [fetchData]);
+  }, [fetchData, outlet]);
 
   // Reloading the SAME date — e.g. the manual refresh button, or the
   // auto-refresh below — keeps the current data on screen while it fetches,

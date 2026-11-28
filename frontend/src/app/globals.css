@@ -159,6 +159,27 @@ body {
     @apply flex flex-col border-l border-white/[0.06] ml-4 mb-1;
   }
 
+  /* Organization-wide block — deliberately NOT another collapsible navparent
+     group. A tinted background + its own top/bottom border reads as a
+     different KIND of section (config that spans every outlet), not one
+     more category among the per-outlet accordion above it. Always expanded
+     — few enough items that collapsing it would just be a click for nothing. */
+  .navorg {
+    @apply flex flex-col gap-0.5 border-y border-white/[0.12] bg-black/[0.15] py-2.5;
+  }
+  .navorg-header {
+    @apply px-4 pb-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-gold/80;
+  }
+  .navorg-caption {
+    @apply px-4 pb-1.5 font-mono text-[9px] leading-snug text-white/35;
+  }
+  .navorg-item {
+    @apply w-full cursor-pointer border-l-[3px] border-transparent bg-none px-4 py-[7px] text-left font-mono text-[11px] uppercase tracking-[0.03em] text-white/[0.65] transition hover:bg-white/[0.06];
+  }
+  .navorg-item.active {
+    @apply border-gold bg-white/[0.06] text-gold;
+  }
+
   /* Desktop top bar. */
   .desktoptop {
     @apply flex items-center justify-between border-b border-dashed border-[#d8cdb0] px-6 py-4;

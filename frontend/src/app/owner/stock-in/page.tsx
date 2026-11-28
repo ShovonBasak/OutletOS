@@ -98,9 +98,10 @@ export default function StockInApprovals() {
   const [createBusy, setCreateBusy] = useState(false);
 
   async function loadStaticData() {
+    if (!outlet) return;
     const [ing, acc] = await Promise.all([
       api<Paginated<IngredientSummary>>("/ingredients/?active=true&slim=1"),
-      api<Paginated<FinancialAccount>>("/financial-accounts/"),
+      api<Paginated<FinancialAccount>>(`/financial-accounts/?outlet=${outlet}`),
     ]);
     setIngredients(ing.results);
     setAccounts(acc.results);
@@ -108,9 +109,12 @@ export default function StockInApprovals() {
   }
 
   async function loadRecords(p = page) {
+    if (!outlet) return;
     // Latest created-or-edited first — a late slip entered today, or an
     // older record just corrected, always surfaces at the top.
-    const params = new URLSearchParams({ page: String(p), page_size: String(PAGE_SIZE), sort: "updated" });
+    const params = new URLSearchParams({
+      page: String(p), page_size: String(PAGE_SIZE), sort: "updated", outlet: String(outlet),
+    });
     if (status) params.set("status", status);
     if (search) params.set("search", search);
     const recs = await api<Paginated<StockInRecord>>(`/stock-in/?${params}`);
@@ -120,25 +124,27 @@ export default function StockInApprovals() {
     setHasPrev(!!recs.previous);
   }
 
-  // Guards against React StrictMode's double-invocation of effects.
-  // Refs survive the simulated unmount so the second firing is skipped.
-  const staticLoaded = useRef(false);
+  // Guards against React StrictMode's double-invocation of effects (tracks
+  // the outlet it last loaded for, rather than a plain fired-once flag, so
+  // switching outlets still reloads).
+  const staticLoadedForOutlet = useRef<number | null>(null);
   const prevFilter = useRef({ status: "\0", search: "\0" });
 
   useEffect(() => {
-    if (staticLoaded.current) return;
-    staticLoaded.current = true;
+    if (!outlet || staticLoadedForOutlet.current === outlet) return;
+    staticLoadedForOutlet.current = outlet;
     loadStaticData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [outlet]);
 
   useEffect(() => {
+    if (!outlet) return;
     if (prevFilter.current.status === status && prevFilter.current.search === search) return;
     prevFilter.current = { status, search };
     setPage(1);
     loadRecords(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, search]);
+  }, [status, search, outlet]);
 
   async function act(id: number, action: "approve" | "reject" | "delete", accountId?: number | null) {
     setActBusy(id);

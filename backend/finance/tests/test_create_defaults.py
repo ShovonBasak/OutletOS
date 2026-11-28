@@ -1,5 +1,9 @@
-"""Tests for FinancialAccountViewSet.create_defaults — the onboarding wizard's
-"seed the 3 default accounts" step.
+"""Tests for FinancialAccountViewSet.create_defaults / finance.services.
+seed_default_accounts_for_outlet — seeding one outlet's own default
+accounts. Each outlet gets its OWN Owner Cash / Shop Cash / CP Supplier
+Credit (never shared — see that function's docstring for why: each
+physical location has its own till, its own supplier-credit line, and
+Foodpanda/Pathao settle per registered outlet, not once for the org).
 
 Run with: python manage.py test finance.tests.test_create_defaults
 """
@@ -28,7 +32,7 @@ class CreateDefaultsTests(APITestCase):
         self.staff_client = APIClient()
         self.staff_client.force_authenticate(user=self.staff)
 
-    def test_creates_exactly_three_accounts(self):
+    def test_creates_exactly_three_accounts_tied_to_this_outlet(self):
         resp = self.owner_client.post(
             "/api/financial-accounts/create-defaults/", {"outlet": self.outlet.id}, format="json"
         )
@@ -46,6 +50,49 @@ class CreateDefaultsTests(APITestCase):
         self.assertFalse(owner_cash.is_primary_cash)
         supplier_credit = accounts.get(name="CP Supplier Credit")
         self.assertEqual(supplier_credit.account_type, "SUPPLIER_CREDIT")
+
+        # Tied to THIS outlet, not shared — a second outlet in the same org
+        # must get its OWN separate set (see test below).
+        for account in (shop_cash, owner_cash, supplier_credit):
+            self.assertEqual(account.outlet_id, self.outlet.id)
+            self.assertTrue(account.is_protected)
+
+    def test_second_outlet_gets_its_own_separate_set(self):
+        self.owner_client.post(
+            "/api/financial-accounts/create-defaults/", {"outlet": self.outlet.id}, format="json"
+        )
+        second_outlet = Outlet.objects.create(name="Second Outlet", organization=self.org)
+        resp = self.owner_client.post(
+            "/api/financial-accounts/create-defaults/", {"outlet": second_outlet.id}, format="json"
+        )
+        self.assertEqual(resp.status_code, 201, resp.data)
+
+        # 3 + 3 = 6 total rows across the org, never shared between the two.
+        self.assertEqual(FinancialAccount.objects.filter(organization=self.org).count(), 6)
+        self.assertEqual(
+            FinancialAccount.objects.filter(organization=self.org, outlet=self.outlet).count(), 3,
+        )
+        self.assertEqual(
+            FinancialAccount.objects.filter(organization=self.org, outlet=second_outlet).count(), 3,
+        )
+        # Each outlet has exactly one primary cash account — its own, not
+        # unset by the other outlet's (is_primary_cash is unique per
+        # (org, outlet), not per org — see FinancialAccountViewSet.
+        # partial_update).
+        self.assertTrue(
+            FinancialAccount.objects.get(outlet=self.outlet, name="Shop Cash").is_primary_cash
+        )
+        self.assertTrue(
+            FinancialAccount.objects.get(outlet=second_outlet, name="Shop Cash").is_primary_cash
+        )
+
+        resp = self.owner_client.get(f"/api/financial-accounts/?outlet={second_outlet.id}")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        ids = {a["id"] for a in resp.data["results"]}
+        first_outlet_ids = set(
+            FinancialAccount.objects.filter(outlet=self.outlet).values_list("id", flat=True)
+        )
+        self.assertFalse(ids & first_outlet_ids, "second outlet must not see the first outlet's accounts")
 
     def test_idempotent_on_repeated_calls(self):
         self.owner_client.post(

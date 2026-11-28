@@ -233,3 +233,41 @@ class ChannelSettlementTests(APITestCase):
             "period_start": "2026-02-01", "period_end": "2026-02-07",
         })
         self.assertEqual(Decimal(resp.data["expected_amount"]), Decimal("400.00"))
+
+    def test_second_outlet_with_its_own_holding_account_override_is_isolated(self):
+        """ChannelHoldingAccount lets a second outlet post into its OWN
+        holding account for the same channel, instead of the fallback
+        self.holding every other test in this file exercises."""
+        from sales.models import ChannelHoldingAccount
+
+        other_outlet = Outlet.objects.create(name="Other Outlet", organization=self.org)
+        other_staff = User.objects.create_user(
+            phone="01700000403", password="x", name="Other Staff", role="STAFF",
+            outlet=other_outlet, organization=self.org,
+        )
+        other_holding = FinancialAccount.objects.create(
+            account_type="SALES_CHANNEL", name="Foodpanda Holding (Other Outlet)",
+            opening_balance=Decimal("0"), opening_balance_date=datetime.date(2026, 1, 1),
+            organization=self.org,
+        )
+        ChannelHoldingAccount.objects.create(
+            channel=self.channel, outlet=other_outlet, account=other_holding,
+        )
+
+        closing = DailyClosing.objects.create(
+            outlet=other_outlet, closing_date=datetime.date(2026, 2, 1), staff=other_staff,
+        )
+        line = DailyClosingSalesLine(
+            daily_closing=closing, product=self.product, channel=self.channel,
+            quantity_sold=1, unit_price=Decimal("500"), source=LineSource.STAFF_ENTRY,
+        )
+        line.recompute()
+        line.save()
+        self.client.force_authenticate(user=other_staff)
+        resp = self.client.post(f"/api/daily-closings/{closing.id}/submit/")
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+        other_holding.refresh_from_db()
+        self.holding.refresh_from_db()
+        self.assertEqual(other_holding.current_balance, Decimal("400.00"))
+        self.assertEqual(self.holding.current_balance, Decimal("0.00"), "leaked into the other outlet's holding account")

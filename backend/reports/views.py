@@ -14,6 +14,7 @@ from django.db import transaction
 from django.db.models import Prefetch, Q, Sum
 from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -49,6 +50,19 @@ from stock.models import (
 
 
 MAX_RANGE_DAYS = 31
+
+
+def _require_outlet(outlet):
+    """Every owner-facing report below is meant to answer "how is THIS
+    outlet doing" — silently falling through with no outlet filter when
+    resolve_outlet_param can't resolve one (always possible for a
+    multi-outlet org whose caller forgot ?outlet=) would blend every
+    outlet's numbers into one figure instead of erroring, which is worse
+    than an error: it looks like a real, trustworthy answer. Raise instead,
+    matching day_overview/levels/dashboard_summary/product_performance."""
+    if outlet is None:
+        raise ValidationError("Could not resolve an outlet — pick an outlet first.")
+    return outlet
 
 
 def _default_range(request):
@@ -354,7 +368,7 @@ def compute_pnl(start, end, outlet=None):
 def pnl_report(request):
     """?start=&end=&outlet= — accrual P&L per the data-model formulas."""
     start, end = _default_range(request)
-    outlet = resolve_outlet_param(request)
+    outlet = _require_outlet(resolve_outlet_param(request))
     return Response(compute_pnl(start, end, outlet))
 
 
@@ -368,20 +382,17 @@ def packaging_report(request):
     item's own trailing baseline is a signal to investigate, not proof of misuse.
     """
     start, end = _default_range(request)
-    outlet = resolve_outlet_param(request)
+    outlet = _require_outlet(resolve_outlet_param(request))
 
     total_units_sold = DailyClosingSalesLine.objects.filter(
-        daily_closing__closing_date__gte=start, daily_closing__closing_date__lte=end
+        daily_closing__closing_date__gte=start, daily_closing__closing_date__lte=end,
+        daily_closing__outlet_id=outlet,
     )
-    if outlet:
-        total_units_sold = total_units_sold.filter(daily_closing__outlet_id=outlet)
     units_sold = sum((l.quantity_sold for l in total_units_sold), 0)
 
     checks = PeriodicStockCheck.objects.filter(
-        checked_at__date__gte=start, checked_at__date__lte=end
+        checked_at__date__gte=start, checked_at__date__lte=end, outlet_id=outlet,
     ).select_related("ingredient")
-    if outlet:
-        checks = checks.filter(outlet_id=outlet)
 
     per_ingredient = {}
     for chk in checks:
@@ -420,16 +431,22 @@ def product_performance(request):
     ?start=&end=&outlet= (range capped at MAX_RANGE_DAYS)"""
     start, end, range_clamped = _clamped_range(request)
     outlet = resolve_outlet_param(request)
+    if outlet is None:
+        # Falling through with no outlet filter would silently aggregate
+        # every outlet in the org into one "per product" total instead of
+        # the caller's selected outlet — only possible for a multi-outlet
+        # org's owner whose caller forgot to pass ?outlet= (resolve_outlet_
+        # param has no single-outlet fallback left once there's more than one).
+        raise ValidationError("Could not resolve an outlet — pick an outlet first.")
 
     lines = DailyClosingSalesLine.objects.filter(
         daily_closing__closing_date__gte=start,
         daily_closing__closing_date__lte=end,
+        daily_closing__outlet_id=outlet,
     ).select_related("product", "daily_closing").prefetch_related(
         "product__recipes__ingredient",
         "product__components__component_product__recipes__ingredient",
     )
-    if outlet:
-        lines = lines.filter(daily_closing__outlet_id=outlet)
 
     cost_cache = {}
     pack_history = _build_pack_history()
@@ -485,19 +502,18 @@ def product_performance(request):
 def channel_breakdown(request):
     """Revenue by sales channel: qty, gross, commission, net. ?start=&end=&outlet="""
     start, end = _default_range(request)
-    outlet = resolve_outlet_param(request)
+    outlet = _require_outlet(resolve_outlet_param(request))
 
     lines = DailyClosingSalesLine.objects.filter(
         daily_closing__closing_date__gte=start,
         daily_closing__closing_date__lte=end,
+        daily_closing__outlet_id=outlet,
     ).select_related("channel")
     discounts = DailyChannelDiscount.objects.filter(
         daily_closing__closing_date__gte=start,
         daily_closing__closing_date__lte=end,
+        daily_closing__outlet_id=outlet,
     ).select_related("channel")
-    if outlet:
-        lines = lines.filter(daily_closing__outlet_id=outlet)
-        discounts = discounts.filter(daily_closing__outlet_id=outlet)
 
     per_channel = {}
     for line in lines:
@@ -544,11 +560,11 @@ def channel_breakdown(request):
 def stock_value(request):
     """Current raw stock on hand valued at latest ingredient cost. ?outlet="""
     from stock.models import RawStock
-    outlet = resolve_outlet_param(request)
+    outlet = _require_outlet(resolve_outlet_param(request))
 
-    qs = RawStock.objects.select_related("ingredient").filter(quantity_available__gt=0)
-    if outlet:
-        qs = qs.filter(outlet_id=outlet)
+    qs = RawStock.objects.select_related("ingredient").filter(
+        quantity_available__gt=0, outlet_id=outlet,
+    )
 
     total = Decimal("0")
     rows = []
@@ -581,14 +597,13 @@ def daily_trend(request):
     """Day-by-day revenue and gross profit for a period. ?start=&end=&outlet="""
     from django.db.models import Sum
     start, end = _default_range(request)
-    outlet = resolve_outlet_param(request)
+    outlet = _require_outlet(resolve_outlet_param(request))
 
     lines = DailyClosingSalesLine.objects.filter(
         daily_closing__closing_date__gte=start,
         daily_closing__closing_date__lte=end,
+        daily_closing__outlet_id=outlet,
     )
-    if outlet:
-        lines = lines.filter(daily_closing__outlet_id=outlet)
 
     by_date = {}
     for line in lines.select_related("product", "daily_closing"):
@@ -613,6 +628,11 @@ def dashboard_summary(request):
     """
     from datetime import date as date_cls, timedelta
     outlet = resolve_outlet_param(request)
+    if outlet is None:
+        # Same reasoning as product_performance above — silently aggregating
+        # every outlet instead of erroring would just show the wrong numbers
+        # to a multi-outlet org's owner.
+        raise ValidationError("Could not resolve an outlet — pick an outlet first.")
     today_d = timezone.localdate()
 
     end_d = date_cls.fromisoformat(request.query_params["end"]) if request.query_params.get("end") else today_d
@@ -623,11 +643,10 @@ def dashboard_summary(request):
         DailyClosingSalesLine.objects.filter(
             daily_closing__closing_date__gte=start,
             daily_closing__closing_date__lte=end,
+            daily_closing__outlet_id=outlet,
         )
         .select_related("product", "daily_closing", "channel")
     )
-    if outlet:
-        lines_qs = lines_qs.filter(daily_closing__outlet_id=outlet)
 
     cost_cache: dict = {}
     pack_history = _build_pack_history()
@@ -816,18 +835,17 @@ def sell_history(request):
     Returns { dates: [...], rows: [...], range_clamped: bool }
     """
     start, end, range_clamped = _clamped_range(request)
-    outlet = resolve_outlet_param(request)
+    outlet = _require_outlet(resolve_outlet_param(request))
 
     lines = (
         DailyClosingSalesLine.objects
         .filter(
             daily_closing__closing_date__gte=start,
             daily_closing__closing_date__lte=end,
+            daily_closing__outlet_id=outlet,
         )
         .select_related("daily_closing")
     )
-    if outlet:
-        lines = lines.filter(daily_closing__outlet_id=outlet)
 
     # {product_id: {date_str: qty}}
     sales: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -844,10 +862,11 @@ def sell_history(request):
     # under-report what the raw ingredients on hand could really support.
     day_start_checks = (
         DayStartStockCheck.objects
-        .filter(operating_day__date__gte=start, operating_day__date__lte=end)
+        .filter(
+            operating_day__date__gte=start, operating_day__date__lte=end,
+            operating_day__outlet_id=outlet,
+        )
     )
-    if outlet:
-        day_start_checks = day_start_checks.filter(operating_day__outlet_id=outlet)
 
     day_start_by_date: dict[str, dict[int, Decimal]] = defaultdict(dict)
     for row in day_start_checks.values("operating_day__date", "ingredient_id", "confirmed_qty"):
@@ -865,12 +884,11 @@ def sell_history(request):
             stock_in_record__status=StockInStatus.APPROVED,
             stock_in_record__stock_in_date__gte=start,
             stock_in_record__stock_in_date__lte=end,
+            stock_in_record__outlet_id=outlet,
             ingredient__isnull=False,
         )
         .select_related("pack_definition", "stock_in_record")
     )
-    if outlet:
-        stock_in_items = stock_in_items.filter(stock_in_record__outlet_id=outlet)
 
     stock_in_by_date: dict[str, dict[int, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
     for item in stock_in_items:
@@ -928,7 +946,7 @@ def sell_history(request):
         # list with items that were never actually stocked or sold.
         if total == 0 and all(v is None for v in daily_stock.values()):
             continue
-        stock, stock_pack_info = _product_remaining_stock(product, outlet) if outlet else (None, None)
+        stock, stock_pack_info = _product_remaining_stock(product, outlet)
         rows.append({
             "id": pid,
             "name": product.name,
@@ -990,7 +1008,7 @@ def stock_in_history(request):
     Returns { dates: [...], rows: [...], range_clamped: bool }
     """
     start, end, range_clamped = _clamped_range(request)
-    outlet = resolve_outlet_param(request)
+    outlet = _require_outlet(resolve_outlet_param(request))
 
     items = (
         StockInItem.objects
@@ -998,6 +1016,7 @@ def stock_in_history(request):
             stock_in_record__status=StockInStatus.APPROVED,
             stock_in_record__stock_in_date__gte=start,
             stock_in_record__stock_in_date__lte=end,
+            stock_in_record__outlet_id=outlet,
             ingredient__isnull=False,
         )
         .select_related(
@@ -1007,8 +1026,6 @@ def stock_in_history(request):
         )
         .order_by("stock_in_record__stock_in_date")
     )
-    if outlet:
-        items = items.filter(stock_in_record__outlet_id=outlet)
 
     # {ingredient_id: {date_str: qty_in_base_units}}
     received: dict[int, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
@@ -1312,16 +1329,17 @@ def shrinkage_detail(request):
     ?start=&end=&outlet=
     """
     start, end = _default_range(request)
-    outlet = resolve_outlet_param(request)
+    outlet = _require_outlet(resolve_outlet_param(request))
 
     checks = (
         DayStartStockCheck.objects
-        .filter(operating_day__date__gte=start, operating_day__date__lte=end)
+        .filter(
+            operating_day__date__gte=start, operating_day__date__lte=end,
+            operating_day__outlet_id=outlet,
+        )
         .select_related("ingredient", "operating_day")
         .order_by("operating_day__date", "ingredient__name")
     )
-    if outlet:
-        checks = checks.filter(operating_day__outlet_id=outlet)
 
     rows = []
     total = Decimal("0")
@@ -1366,7 +1384,7 @@ def purchase_summary(request):
     ?start=&end=&outlet=
     """
     start, end = _default_range(request)
-    outlet = resolve_outlet_param(request)
+    outlet = _require_outlet(resolve_outlet_param(request))
 
     records = (
         StockInRecord.objects
@@ -1374,12 +1392,11 @@ def purchase_summary(request):
             status=StockInStatus.APPROVED,
             stock_in_date__gte=start,
             stock_in_date__lte=end,
+            outlet_id=outlet,
         )
         .prefetch_related("items__pack_definition")
         .order_by("stock_in_date")
     )
-    if outlet:
-        records = records.filter(outlet_id=outlet)
 
     total = Decimal("0")
     daily: dict[str, Decimal] = {}
@@ -1593,6 +1610,13 @@ def day_overview(request):
     from catalog.utils import build_ingredient_category_map, build_ingredient_product_map, resolve_ingredient_group
 
     outlet = resolve_outlet_param(request)
+    if outlet is None:
+        # Silently falling through with outlet_id=None on every filter below
+        # would just return an empty-looking dashboard instead of a clear
+        # error — this only happens for a multi-outlet org's owner whose
+        # caller forgot to pass ?outlet= (resolve_outlet_param has no single-
+        # outlet fallback left to resolve to once there's more than one).
+        raise ValidationError("Could not resolve an outlet — pick an outlet first.")
     date_str = request.query_params.get("date")
     try:
         date = datetime.date.fromisoformat(date_str) if date_str else timezone.localdate()

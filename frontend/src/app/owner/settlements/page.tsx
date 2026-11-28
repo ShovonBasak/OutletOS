@@ -60,9 +60,15 @@ export default function SettlementsPage() {
   }
 
   useEffect(() => {
+    // Sales channels are organization-wide (not per-outlet), unlike the
+    // deposit accounts below.
     api<Paginated<SalesChannel>>("/sales-channels/").then((d) => setChannels(d.results));
-    api<Paginated<FinancialAccountName>>("/financial-accounts/").then((d) => setAccounts(d.results));
   }, []);
+
+  useEffect(() => {
+    if (!outlet) return;
+    api<Paginated<FinancialAccountName>>(`/financial-accounts/?outlet=${outlet}`).then((d) => setAccounts(d.results));
+  }, [outlet]);
 
   useEffect(() => {
     refresh();

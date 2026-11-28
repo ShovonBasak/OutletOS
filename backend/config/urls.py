@@ -43,6 +43,7 @@ from sales.views import (
     price_resolve,
 )
 from analyst.views import whatsapp_webhook, order_suggestion_api
+from billing.views import SubscriptionInvoiceViewSet, pricing_public
 from closing.views import DailyClosingViewSet, ChannelSettlementViewSet
 from costs.views import CostCategoryViewSet, ExpenseViewSet
 from finance.views import (
@@ -116,6 +117,7 @@ router.register("account-transactions", AccountTransactionViewSet)
 router.register("account-transfers", AccountTransferViewSet)
 router.register("capital-transactions", CapitalTransactionViewSet)
 router.register("account-balance-checks", AccountBalanceCheckViewSet)
+router.register("subscription-invoices", SubscriptionInvoiceViewSet, basename="subscription-invoices")
 
 urlpatterns = [
     path("health/", health, name="health"),
@@ -128,6 +130,7 @@ urlpatterns = [
     path("api/cash/history/", StaffCashHistoryView.as_view(), name="staff_cash_history"),
     path("api/home-summary/", StaffHomeSummaryView.as_view(), name="home_summary"),
     path("api/price-resolve/", price_resolve, name="price_resolve"),
+    path("api/billing/pricing/", pricing_public, name="pricing_public"),
     path("api/reports/pnl/", pnl_report, name="pnl_report"),
     path("api/reports/dashboard/", dashboard_summary, name="dashboard_summary"),
     path("api/reports/packaging/", packaging_report, name="packaging_report"),

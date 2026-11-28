@@ -45,6 +45,16 @@ class FinancialAccount(models.Model):
                   "cash is computed, not typed in, and Supplier Credit/Sales Channel "
                   "holding accounts aren't something a customer pays.",
     )
+    # Core account every org always needs (Owner Cash, Shop Cash, CP Supplier
+    # Credit) — set by FinancialAccountViewSet.create_defaults, never owner-
+    # settable. Can still be deactivated (is_active=False), just never
+    # deleted — see FinancialAccountViewSet.perform_destroy. Deliberately NOT
+    # how a sales channel's holding account (e.g. "Foodpanda Holding") is
+    # protected: that one is only necessary for as long as an active channel
+    # is actually using it, so its deletion is blocked dynamically (any
+    # active SalesChannel referencing it as holding_account), not via this
+    # permanent flag.
+    is_protected = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["account_type", "name"]

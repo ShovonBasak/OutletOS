@@ -102,11 +102,23 @@ def _load_conversation(phone: str) -> AnalystConversation:
 
 
 def _resolve_outlet(user) -> int | None:
+    """Fallback outlet for a user with no outlet of their own (an OWNER) —
+    used by the WhatsApp webhook flow, which has no outlet selector of its
+    own to read from. Deliberately scoped to the user's own organization:
+    an unscoped `Outlet.objects.filter(is_active=True).first()` would have
+    picked literally any outlet on the platform, including another
+    tenant's, the moment this org had more than one active outlet to choose
+    from and the first one happened to belong to someone else."""
     if getattr(user, "outlet_id", None):
         return user.outlet_id
     try:
         from catalog.models import Outlet
-        return Outlet.objects.filter(is_active=True).values_list("id", flat=True).first()
+        return (
+            Outlet.objects
+            .filter(is_active=True, organization_id=getattr(user, "organization_id", None))
+            .values_list("id", flat=True)
+            .first()
+        )
     except Exception:
         return None
 

@@ -47,22 +47,25 @@ class ExtractSlipTests(APITestCase):
             phone="01700000401", password="x", name="Test Staff", role="STAFF",
             outlet=self.outlet, organization=self.org,
         )
-        # finance/migrations/0002 seeds a default "CP Supplier Credit" account
-        # already — reuse the seeded rows (same ones extract()'s query resolves
-        # to in production) rather than creating name-colliding duplicates.
+        # Scoped to this test's own org (extract()'s account lookup is
+        # organization-scoped) — not relying on finance/migrations/0002's
+        # legacy seed data, which no longer fires on a from-scratch database
+        # (see that migration's docstring: it used to create these same-named
+        # accounts with no organization at all, which masked a real cross-org
+        # bug elsewhere once multiple organizations existed).
         FinancialAccount.objects.filter(is_primary_cash=True).update(is_primary_cash=False)
         self.shop_cash, _ = FinancialAccount.objects.get_or_create(
-            account_type="CASH", name="Shop Cash",
+            organization=self.org, account_type="CASH", name="Shop Cash",
             defaults={"opening_balance": Decimal("0"), "opening_balance_date": datetime.date(2026, 1, 1)},
         )
         self.shop_cash.is_primary_cash = True
         self.shop_cash.save(update_fields=["is_primary_cash"])
         self.cp_credit = FinancialAccount.objects.filter(
-            account_type="SUPPLIER_CREDIT", name__icontains="CP"
+            organization=self.org, account_type="SUPPLIER_CREDIT", name__icontains="CP"
         ).first()
         if not self.cp_credit:
             self.cp_credit = FinancialAccount.objects.create(
-                account_type="SUPPLIER_CREDIT", name="CP Supplier Credit",
+                organization=self.org, account_type="SUPPLIER_CREDIT", name="CP Supplier Credit",
                 opening_balance=Decimal("0"), opening_balance_date=datetime.date(2026, 1, 1),
             )
         self.client = APIClient()

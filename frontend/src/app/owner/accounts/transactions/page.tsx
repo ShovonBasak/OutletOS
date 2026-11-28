@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { bdt, shortDate, today } from "@/lib/format";
 import { BALANCE_COLOR, transactionHeadline, transferCustomNote } from "@/lib/accountTypes";
 import AccountPicker from "@/components/AccountPicker";
@@ -26,6 +27,8 @@ const TRANSACTION_TYPE_OPTIONS: { id: TransactionType; name: string }[] = [
 
 export default function AccountTransactionsPage() {
   const { isAdmin } = useAuth();
+  const { selectedOutlet } = useOwnerOutlet();
+  const outlet = selectedOutlet?.id;
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [transactions, setTransactions] = useState<AccountTransaction[]>([]);
 
@@ -42,12 +45,14 @@ export default function AccountTransactionsPage() {
   const [txnError, setTxnError] = useState<string | null>(null);
 
   async function loadAccounts() {
-    const d = await api<Paginated<FinancialAccount>>("/financial-accounts/?is_active=all");
+    if (!outlet) return;
+    const d = await api<Paginated<FinancialAccount>>(`/financial-accounts/?is_active=all&outlet=${outlet}`);
     setAccounts(d.results);
   }
 
   async function loadTransactions() {
-    const params = new URLSearchParams({ date_from: filterFrom, date_to: filterTo });
+    if (!outlet) return;
+    const params = new URLSearchParams({ date_from: filterFrom, date_to: filterTo, outlet: String(outlet) });
     if (filterAccount) params.set("account", filterAccount);
     if (filterType) params.set("transaction_type", filterType);
     const d = await api<Paginated<AccountTransaction>>(`/account-transactions/?${params}&limit=100`);
@@ -69,12 +74,13 @@ export default function AccountTransactionsPage() {
 
   useEffect(() => {
     loadAccounts();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outlet]);
 
   useEffect(() => {
     loadTransactions();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterFrom, filterTo, filterAccount, filterType]);
+  }, [filterFrom, filterTo, filterAccount, filterType, outlet]);
 
   const accountFilterName = accounts.find((a) => String(a.id) === filterAccount)?.name;
   const typeFilterName = TRANSACTION_TYPE_OPTIONS.find((t) => t.id === filterType)?.name;

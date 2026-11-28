@@ -155,9 +155,7 @@ class DailyClosingListSerializer(serializers.ModelSerializer):
 
 class ChannelSettlementSerializer(serializers.ModelSerializer):
     channel_name = serializers.CharField(source="channel.name", read_only=True)
-    holding_account_name = serializers.CharField(
-        source="channel.holding_account.name", read_only=True, default=None
-    )
+    holding_account_name = serializers.SerializerMethodField()
     deposit_account_name = serializers.CharField(
         source="deposit_account.name", read_only=True, default=None
     )
@@ -172,6 +170,12 @@ class ChannelSettlementSerializer(serializers.ModelSerializer):
             "notes", "variance",
         ]
         read_only_fields = ["received_amount", "received_date", "deposit_account", "status"]
+
+    def get_holding_account_name(self, obj):
+        # This outlet's own holding account (Foodpanda/Pathao settle per
+        # outlet) — see SalesChannel.holding_account_for.
+        account = obj.channel.holding_account_for(obj.outlet)
+        return account.name if account else None
 
     def get_variance(self, obj):
         if obj.received_amount is None:
