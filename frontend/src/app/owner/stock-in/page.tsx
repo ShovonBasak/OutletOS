@@ -12,40 +12,31 @@ import type { FinancialAccount, IngredientGroup, IngredientSummary, Paginated, S
 interface DraftLine {
   ingredient: number | null;
   ingredient_name?: string;
+  /** Supplier-facing name (active alias, else ingredient_name) — shown instead
+   * of ingredient_name wherever staff/owner see this line. */
+  ingredient_display_name?: string | null;
   raw_extracted_text: string;
   source: "SLIP_EXTRACTED" | "MANUAL";
   unit_captured: "PACK" | "PIECE";
   extracted_quantity: string | null;
   confirmed_quantity: string;
   pack_definition: number | null;
-  rate: string;
-  total_amount: string;
-  sd_rate: string;
-  sd_amount: string;
-  vat_rate: string;
-  vat_amount: string;
-  line_total: string;
-  unit_price: string;
+  // Total paid for this line (tax/discount already included).
+  total_price: string;
 }
 
 function toEditLines(items: StockInItem[]): DraftLine[] {
   return items.map((it) => ({
     ingredient: it.ingredient,
     ingredient_name: it.ingredient_name,
+    ingredient_display_name: it.ingredient_display_name ?? null,
     raw_extracted_text: it.raw_extracted_text ?? "",
     source: it.source,
     unit_captured: it.unit_captured,
     extracted_quantity: it.extracted_quantity ?? null,
     confirmed_quantity: String(it.confirmed_quantity),
     pack_definition: it.pack_definition,
-    rate: it.rate ?? "",
-    total_amount: it.total_amount ?? "",
-    sd_rate: it.sd_rate ?? "",
-    sd_amount: it.sd_amount ?? "",
-    vat_rate: it.vat_rate ?? "",
-    vat_amount: it.vat_amount ?? "",
-    line_total: it.line_total ?? "",
-    unit_price: it.unit_price ?? "",
+    total_price: it.total_price ?? "",
   }));
 }
 
@@ -184,7 +175,6 @@ export default function StockInApprovals() {
     setInvoiceNo(detail.invoice_number ?? "");
     setInvoiceDate(detail.stock_in_date ?? "");
     setDraftMsg("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function startDraft() {
@@ -197,6 +187,10 @@ export default function StockInApprovals() {
       });
       setDraft(rec);
       setLines([]);
+      // Give it a slot in the list immediately — the editor below renders in
+      // place of this record's own row, never as a second, separate
+      // "new stock-in" section floating above the list.
+      setRecords((prev) => [rec, ...prev]);
     } finally {
       setDraftBusy("");
     }
@@ -248,9 +242,6 @@ export default function StockInApprovals() {
     if (!manualIng) return;
     const ing = ingById.get(Number(manualIng));
     const qty = parseFloat(manualQty) || 1;
-    const rate = manualRate.trim();
-    const rateNum = parseFloat(rate) || 0;
-    const total = (rateNum * qty).toFixed(2);
     setLines((ls) => [
       ...ls,
       {
@@ -262,14 +253,7 @@ export default function StockInApprovals() {
         extracted_quantity: null,
         confirmed_quantity: String(qty),
         pack_definition: ing?.active_pack?.id ?? null,
-        rate: rate,
-        total_amount: total,
-        sd_rate: "0",
-        sd_amount: "0",
-        vat_rate: "0",
-        vat_amount: "0",
-        line_total: total,
-        unit_price: rate,
+        total_price: manualRate.trim(),
       },
     ]);
     setManualRate("");
@@ -327,14 +311,7 @@ export default function StockInApprovals() {
         extracted_quantity: l.extracted_quantity,
         confirmed_quantity: l.confirmed_quantity,
         pack_definition: l.pack_definition,
-        rate: l.rate || null,
-        total_amount: l.total_amount || null,
-        sd_rate: l.sd_rate || null,
-        sd_amount: l.sd_amount || null,
-        vat_rate: l.vat_rate || null,
-        vat_amount: l.vat_amount || null,
-        line_total: l.line_total || null,
-        unit_price: l.unit_price || null,
+        total_price: l.total_price || null,
       }));
     const rec = await api<StockInRecord>(`/stock-in/${draft.id}/`, {
       method: "PUT",
@@ -380,7 +357,7 @@ export default function StockInApprovals() {
 
   // Grand total of current draft lines
   const draftTotal = lines.reduce((s, l) => {
-    const v = parseFloat(l.line_total);
+    const v = parseFloat(l.total_price);
     return s + (isNaN(v) ? 0 : v);
   }, 0);
   // Compared against the slip's own printed total (when extracted) so a
@@ -389,36 +366,23 @@ export default function StockInApprovals() {
   const draftTotalDiff = slipTotal != null && !isNaN(slipTotal) ? draftTotal - slipTotal : null;
   const draftTotalMismatch = draftTotalDiff != null && Math.abs(draftTotalDiff) >= 1;
 
-  return (
-    <div className="flex flex-col gap-4">
-      {/* Always-mounted hidden file inputs */}
-      <input ref={xlsImgRef} type="file" accept="image/*" className="hidden"
-        onChange={(e) => setXlsImgFile(e.target.files?.[0] ?? null)} />
-      <input ref={xlsRef} type="file" accept=".xlsx,.xls" className="hidden"
-        onChange={onXlsChosen} />
-
-      {/* ── Active draft ─────────────────────────────────────────────────── */}
-      {!draft ? (
+  // Rendered in place of this record's own row within the list below (see
+  // `records.map`) — never as a second, separate "new stock-in" section
+  // floating above the list. A brand-new draft gets a slot in `records`
+  // immediately (see startDraft) so this always has somewhere to sit.
+  const draftEditor = draft && (
+    <div className="ticket flex flex-col gap-4">
+      <div className="flex items-center justify-between">
+        <p className="font-mono text-[11px] uppercase tracking-wide text-ink-soft">
+          Editing draft #{draft.id}
+        </p>
         <button
-          className="btn btn-primary self-start"
-          disabled={draftBusy === "new"}
-          onClick={startDraft}
+          className="font-mono text-[10px] text-ink-soft underline"
+          onClick={() => { setDraft(null); setLines([]); setDraftMsg(""); }}
         >
-          {draftBusy === "new" ? "…" : "+ New Stock In"}
+          close
         </button>
-      ) : (
-        <div className="ticket flex flex-col gap-4">
-          <div className="flex items-center justify-between">
-            <p className="font-mono text-[11px] uppercase tracking-wide text-ink-soft">
-              New stock-in · draft #{draft.id}
-            </p>
-            <button
-              className="font-mono text-[10px] text-ink-soft underline"
-              onClick={() => { setDraft(null); setLines([]); setDraftMsg(""); }}
-            >
-              close
-            </button>
-          </div>
+      </div>
 
           {/* Invoice meta */}
           <div className="grid grid-cols-2 gap-3">
@@ -533,7 +497,7 @@ export default function StockInApprovals() {
                 </select>
               </div>
               <div className="flex flex-col gap-1 w-28">
-                <label className="font-mono text-[10px] uppercase text-ink-soft">Price (৳)</label>
+                <label className="font-mono text-[10px] uppercase text-ink-soft">Total price (৳)</label>
                 <input
                   type="text"
                   inputMode="decimal"
@@ -552,156 +516,156 @@ export default function StockInApprovals() {
               </button>
             </div>
             <p className="font-mono text-[10px] text-ink-soft/70">
-              VAT &amp; SD auto-filled as 0 · total = price entered
+              Enter the total paid for this line — not a per-unit rate.
             </p>
           </div>
 
           {/* Draft lines */}
           {lines.length > 0 && (
-            <div className="flex flex-col gap-0 border border-[#d8cdb0] rounded">
+            <div className="flex flex-col gap-2">
               {lines.map((l, i) => {
                 const isUnresolved = l.ingredient === null;
                 const qty = parseFloat(l.confirmed_quantity) || 0;
-                const rateNum = parseFloat(l.rate) || 0;
-                const total = parseFloat(l.line_total) || 0;
+                const total = parseFloat(l.total_price) || 0;
                 return (
                   <div
                     key={i}
-                    className={`flex items-start gap-3 px-3 py-2 border-b border-dotted last:border-0 ${
-                      isUnresolved ? "bg-[#fff8f6] border-[#f0d0c8]" : "border-[#e8e0cc]"
+                    className={`flex flex-col gap-2 rounded-lg border-2 px-4 py-3 ${
+                      isUnresolved ? "border-chili/50 bg-chili/10" : "border-[#d8cdb0] bg-[#fffdf7]"
                     }`}
                   >
-                    <div className="flex-1 min-w-0">
-                      {isUnresolved ? (
-                        <div className="flex flex-col gap-1.5">
-                          <p className="font-mono text-[10px] text-chili uppercase tracking-wide font-semibold">
-                            Unrecognized — assign to ingredient:
+                    {isUnresolved ? (
+                      <div className="flex flex-col gap-1.5">
+                        {l.raw_extracted_text && (
+                          <p className="truncate font-display text-[14px] font-bold text-chili-deep">
+                            {l.raw_extracted_text}
+                            <span className="ml-1.5 font-mono text-[12px] font-semibold text-chili-deep/70">
+                              × {qty} {l.unit_captured === "PACK" ? "pack(s)" : "pcs"}
+                            </span>
                           </p>
-                          {l.raw_extracted_text && (
-                            <p className="font-mono text-[10px] text-ink-soft truncate">
-                              &ldquo;{l.raw_extracted_text}&rdquo;
+                        )}
+                        <span className="font-mono text-[10px] uppercase tracking-wide text-chili">
+                          Unrecognized — assign to ingredient:
+                        </span>
+                        <select
+                          className="field-input text-[11px]"
+                          value={l.ingredient ?? ""}
+                          onChange={(e) => {
+                            const id = Number(e.target.value);
+                            const ing = ingById.get(id);
+                            setLines((ls) =>
+                              ls.map((x, idx) =>
+                                idx === i
+                                  ? { ...x, ingredient: id, ingredient_name: ing?.name }
+                                  : x
+                              )
+                            );
+                            setCreateLineIdx(null);
+                          }}
+                        >
+                          <option value="">— Select ingredient —</option>
+                          {ingredients.map((ing) => (
+                            <option key={ing.id} value={ing.id}>{ing.name}</option>
+                          ))}
+                        </select>
+
+                        {/* Inline one-time create */}
+                        {createLineIdx === i ? (
+                          <div className="flex flex-col gap-1.5 pt-1.5 border-t border-dashed border-[#f0d0c8]">
+                            <p className="font-mono text-[10px] uppercase tracking-wide text-chili">
+                              New one-time ingredient
                             </p>
-                          )}
-                          <select
-                            className="field-input text-[11px]"
-                            value={l.ingredient ?? ""}
-                            onChange={(e) => {
-                              const id = Number(e.target.value);
-                              const ing = ingById.get(id);
-                              setLines((ls) =>
-                                ls.map((x, idx) =>
-                                  idx === i
-                                    ? { ...x, ingredient: id, ingredient_name: ing?.name }
-                                    : x
-                                )
+                            <div className="flex gap-2 flex-wrap">
+                              <input
+                                type="text"
+                                className="field-input flex-1 min-w-[120px] text-[11px]"
+                                placeholder="Name"
+                                value={createName}
+                                onChange={(e) => setCreateName(e.target.value)}
+                                onKeyDown={(e) => e.key === "Enter" && createOneTime(i)}
+                                autoFocus
+                              />
+                              <input
+                                type="text"
+                                className="field-input w-20 text-[11px]"
+                                placeholder="Unit"
+                                value={createUnit}
+                                onChange={(e) => setCreateUnit(e.target.value)}
+                              />
+                              <button
+                                className="btn btn-ghost !py-1 !px-2 font-mono text-[11px] shrink-0"
+                                disabled={createBusy || !createName.trim()}
+                                onClick={() => createOneTime(i)}
+                              >
+                                {createBusy ? "…" : "Create"}
+                              </button>
+                              <button
+                                className="font-mono text-[10px] text-ink-soft underline shrink-0"
+                                onClick={() => { setCreateLineIdx(null); setCreateName(""); setCreateUnit("item"); }}
+                              >
+                                cancel
+                              </button>
+                            </div>
+                            <p className="font-mono text-[10px] text-ink-soft/70">
+                              Saved as one-time purchase — not tracked in stock
+                            </p>
+                          </div>
+                        ) : (
+                          <button
+                            className="self-start font-mono text-[10px] text-ink-soft underline"
+                            onClick={() => {
+                              setCreateLineIdx(i);
+                              setCreateName(
+                                l.raw_extracted_text
+                                  ?.replace(/^\d[\d.,]*\s*/, "")
+                                  .trim() || ""
                               );
-                              setCreateLineIdx(null);
+                              setCreateUnit("item");
                             }}
                           >
-                            <option value="">— Select ingredient —</option>
-                            {ingredients.map((ing) => (
-                              <option key={ing.id} value={ing.id}>{ing.name}</option>
-                            ))}
-                          </select>
-
-                          {/* Inline one-time create */}
-                          {createLineIdx === i ? (
-                            <div className="flex flex-col gap-1.5 pt-1.5 border-t border-dashed border-[#f0d0c8]">
-                              <p className="font-mono text-[10px] uppercase tracking-wide text-chili">
-                                New one-time ingredient
-                              </p>
-                              <div className="flex gap-2 flex-wrap">
-                                <input
-                                  type="text"
-                                  className="field-input flex-1 min-w-[120px] text-[11px]"
-                                  placeholder="Name"
-                                  value={createName}
-                                  onChange={(e) => setCreateName(e.target.value)}
-                                  onKeyDown={(e) => e.key === "Enter" && createOneTime(i)}
-                                  autoFocus
-                                />
-                                <input
-                                  type="text"
-                                  className="field-input w-20 text-[11px]"
-                                  placeholder="Unit"
-                                  value={createUnit}
-                                  onChange={(e) => setCreateUnit(e.target.value)}
-                                />
-                                <button
-                                  className="btn btn-ghost !py-1 !px-2 font-mono text-[11px] shrink-0"
-                                  disabled={createBusy || !createName.trim()}
-                                  onClick={() => createOneTime(i)}
-                                >
-                                  {createBusy ? "…" : "Create"}
-                                </button>
-                                <button
-                                  className="font-mono text-[10px] text-ink-soft underline shrink-0"
-                                  onClick={() => { setCreateLineIdx(null); setCreateName(""); setCreateUnit("item"); }}
-                                >
-                                  cancel
-                                </button>
-                              </div>
-                              <p className="font-mono text-[10px] text-ink-soft/70">
-                                Saved as one-time purchase — not tracked in stock
-                              </p>
-                            </div>
-                          ) : (
-                            <button
-                              className="self-start font-mono text-[10px] text-ink-soft underline"
-                              onClick={() => {
-                                setCreateLineIdx(i);
-                                setCreateName(
-                                  l.raw_extracted_text
-                                    ?.replace(/^\d[\d.,]*\s*/, "")
-                                    .trim() || ""
-                                );
-                                setCreateUnit("item");
-                              }}
-                            >
-                              or create as one-time purchase ▸
-                            </button>
+                            or create as one-time purchase ▸
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      /* Headline + hero price on top — same pattern as
+                         TransactionCard/StockInItemList. Quantity rides as
+                         trailing text on the headline ("Name × 5 pack(s)")
+                         instead of a separate chip. */
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-display text-[14px] font-bold text-ink">
+                            {l.ingredient_display_name ?? l.ingredient_name ?? "—"}
+                            <span className="ml-1.5 font-mono text-[12px] font-semibold text-ink-soft">
+                              × {qty} {l.unit_captured === "PACK" ? "pack(s)" : (ingById.get(l.ingredient!)?.base_unit ?? "pcs")}
+                            </span>
+                          </p>
+                          {l.raw_extracted_text && (
+                            <p className="mt-0.5 truncate font-mono text-[11px] text-ink-soft">
+                              {l.raw_extracted_text}
+                            </p>
                           )}
-
-                          <p className="font-mono text-[10px] text-ink-soft">
-                            {qty} {l.unit_captured === "PACK" ? "pack(s)" : "pcs"}
-                            {rateNum > 0 && <span className="ml-2">@ ৳{rateNum.toFixed(2)}</span>}
-                          </p>
                         </div>
-                      ) : (
-                        <>
-                          <p className="font-mono text-[12px] font-medium text-ink truncate">
-                            {l.ingredient_name ?? l.raw_extracted_text ?? "—"}
-                            {l.source === "SLIP_EXTRACTED" && (
-                              <span className="ml-1 text-[9px] uppercase text-leaf-deep">slip</span>
-                            )}
-                          </p>
-                          <p className="font-mono text-[10px] text-ink-soft">
-                            {qty} {l.unit_captured === "PACK" ? "pack(s)" : (ingById.get(l.ingredient!)?.base_unit ?? "pcs")}
-                            {rateNum > 0 && <span className="ml-2">@ ৳{rateNum.toFixed(2)}</span>}
-                          </p>
-                        </>
-                      )}
+                        <p className="shrink-0 font-mono text-[16px] font-bold text-ink">
+                          {total > 0 ? `৳${total.toFixed(2)}` : "—"}
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end border-t border-dotted border-[#d8cdb0] pt-2 font-mono text-[11px]">
+                      <button className="text-chili underline" onClick={() => removeLine(i)}>
+                        Remove
+                      </button>
                     </div>
-                    <div className="text-right shrink-0 pt-0.5">
-                      {total > 0 ? (
-                        <p className="font-mono text-[12px] font-semibold text-ink">৳{total.toFixed(2)}</p>
-                      ) : (
-                        <p className="font-mono text-[11px] text-ink-soft">—</p>
-                      )}
-                    </div>
-                    <button
-                      className="shrink-0 font-mono text-[10px] text-chili underline pt-0.5"
-                      onClick={() => removeLine(i)}
-                    >
-                      Remove
-                    </button>
                   </div>
                 );
               })}
               {draftTotal > 0 && (
-                <div className="flex justify-end px-3 py-2 border-t border-[#d8cdb0] bg-[#faf7ee]">
-                  <p className="font-mono text-[11px] text-ink-soft uppercase tracking-wide mr-3">Total</p>
-                  <p className="font-mono text-[13px] font-bold text-ink">৳{draftTotal.toFixed(2)}</p>
+                <div className="flex items-center justify-between px-1 pt-1 font-mono text-[11px] uppercase tracking-wide text-ink-soft">
+                  <span>Total</span>
+                  <span className="font-mono text-[13px] font-bold text-ink normal-case tracking-normal">
+                    ৳{draftTotal.toFixed(2)}
+                  </span>
                 </div>
               )}
             </div>
@@ -724,6 +688,24 @@ export default function StockInApprovals() {
             {draftBusy === "submit" ? "Submitting…" : "Submit for approval"}
           </button>
         </div>
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Always-mounted hidden file inputs */}
+      <input ref={xlsImgRef} type="file" accept="image/*" className="hidden"
+        onChange={(e) => setXlsImgFile(e.target.files?.[0] ?? null)} />
+      <input ref={xlsRef} type="file" accept=".xlsx,.xls" className="hidden"
+        onChange={onXlsChosen} />
+
+      {!draft && (
+        <button
+          className="btn btn-primary self-start"
+          disabled={draftBusy === "new"}
+          onClick={startDraft}
+        >
+          {draftBusy === "new" ? "…" : "+ New Stock In"}
+        </button>
       )}
 
       {draftMsg && !draft && (
@@ -754,17 +736,22 @@ export default function StockInApprovals() {
       )}
 
       <div className="flex flex-col gap-2">
-        {records.map((r) => (
-          <StockInInvoiceRow
-            key={r.id}
-            r={r}
-            busy={actBusy === r.id}
-            accounts={accounts}
-            onAct={act}
-            onResume={r.status === "DRAFT" ? resumeDraft : undefined}
-            onEditDate={editDate}
-          />
-        ))}
+        {records.map((r) =>
+          r.id === draft?.id ? (
+            <div key={r.id}>{draftEditor}</div>
+          ) : (
+            <StockInInvoiceRow
+              key={r.id}
+              r={r}
+              busy={actBusy === r.id}
+              accounts={accounts}
+              ingredients={ingredients}
+              onAct={act}
+              onResume={r.status === "DRAFT" ? resumeDraft : undefined}
+              onEditDate={editDate}
+            />
+          )
+        )}
         {records.length === 0 && (
           <p className="font-mono text-sm text-ink-soft">No records.</p>
         )}

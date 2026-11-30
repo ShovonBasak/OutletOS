@@ -6,13 +6,14 @@ import { api } from "@/lib/api";
 import { useOwnerOutlet } from "@/lib/ownerOutlet";
 import { shortDate } from "@/lib/format";
 import { StockInInvoiceRow } from "@/components/StockInInvoiceRow";
-import type { DailyClosing, FinancialAccount, Paginated, StockInRecord } from "@/lib/types";
+import type { DailyClosing, FinancialAccount, IngredientSummary, Paginated, StockInRecord } from "@/lib/types";
 
 export default function ApprovalsHub() {
   const { selectedOutlet } = useOwnerOutlet();
   const outlet = selectedOutlet?.id;
   const [pendingStockIns, setPendingStockIns] = useState<StockInRecord[]>([]);
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
+  const [ingredients, setIngredients] = useState<IngredientSummary[]>([]);
   const [reviewClosings, setReviewClosings] = useState<DailyClosing[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -29,6 +30,7 @@ export default function ApprovalsHub() {
     if (!outlet) return;
     refresh();
     api<Paginated<FinancialAccount>>(`/financial-accounts/?outlet=${outlet}`).then((acc) => setAccounts(acc.results));
+    api<Paginated<IngredientSummary>>("/ingredients/?active=true&slim=1").then((ing) => setIngredients(ing.results));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outlet]);
 
@@ -98,6 +100,7 @@ export default function ApprovalsHub() {
           r={r}
           busy={busy === `si-${r.id}`}
           accounts={accounts}
+          ingredients={ingredients}
           onAct={actStockIn}
           onEditDate={editStockInDate}
           alwaysShowActions

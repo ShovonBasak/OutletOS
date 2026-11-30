@@ -74,7 +74,7 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
     permission_classes = [IsStaffOwnerFullAdminReadOnly]
 
     _FULL_QUERYSET = StockInRecord.objects.prefetch_related(
-        "items__ingredient", "items__pack_definition", "slip_images"
+        "items__ingredient__aliases", "items__pack_definition", "slip_images"
     ).select_related("outlet", "submitted_by", "paid_from_account")
 
     def _list_queryset(self):
@@ -323,21 +323,23 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
                     pack = ing.pack_definitions.filter(effective_to__isnull=True).first()
                     pack_definition_id = pack.id if pack else None
             qty = item.get("quantity")
+            # Keep only the final total the AI's own cross-checked reading
+            # computed (catalog.ai_extraction._verify_and_correct already
+            # reconciled rate/discount/SD/VAT into line_total) — none of that
+            # breakdown is persisted on the model. unit_price there is a
+            # PER-UNIT figure (line_total ÷ qty), so it needs qty to become
+            # a line total — only used as a fallback when line_total itself
+            # is missing.
+            line_total = item.get("line_total")
+            if line_total is None and item.get("unit_price") and qty:
+                line_total = item["unit_price"] * qty
             lines.append(ExtractedLine(
                 raw_text=item.get("raw_text", ""),
                 extracted_quantity=float(qty) if qty is not None else None,
                 ingredient_id=ingredient_id,
                 pack_definition_id=pack_definition_id,
                 unit_captured=item.get("unit", "PACK"),
-                rate=item.get("rate"),
-                total_amount=item.get("total_amount"),
-                discount=item.get("discount"),
-                sd_rate=item.get("sd_rate"),
-                sd_amount=item.get("sd_amount"),
-                vat_rate=item.get("vat_rate"),
-                vat_amount=item.get("vat_amount"),
-                line_total=item.get("line_total"),
-                unit_price=item.get("unit_price"),
+                total_price=line_total,
             ))
 
         record.items.filter(source=LineSource.SLIP_EXTRACTED).delete()
@@ -358,15 +360,7 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
                 unit_captured=line.unit_captured,
                 extracted_quantity=line.extracted_quantity,
                 confirmed_quantity=line.extracted_quantity or Decimal("0"),
-                rate=_dec(line.rate),
-                total_amount=_dec(line.total_amount),
-                discount=_dec(line.discount),
-                sd_rate=_dec(line.sd_rate),
-                sd_amount=_dec(line.sd_amount),
-                vat_rate=_dec(line.vat_rate),
-                vat_amount=_dec(line.vat_amount),
-                line_total=_dec(line.line_total),
-                unit_price=_dec(line.unit_price),
+                total_price=_dec(line.total_price),
             )
         record = self.get_queryset().get(pk=record.pk)
         data = self.get_serializer(record).data
@@ -434,6 +428,54 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
         record = self.get_queryset().get(pk=record.pk)
         return Response(self.get_serializer(record).data)
 
+    @action(detail=True, methods=["post"], url_path="edit-item")
+    def edit_item(self, request, pk=None):
+        """Correct one line's ingredient/quantity/price — e.g. a slip OCR
+        misread. Editable before approval only: DRAFT (staff or owner, same as
+        every other DRAFT action) and PENDING (owner/admin only — staff loses
+        edit access the moment they submit). Never available once
+        APPROVED/REJECTED — see `approve()` for why: RawStock and any payment
+        have already posted by then, and this app deliberately has no
+        post-approval correction path for stock-in (yet).
+
+        Body: {item, ingredient?, confirmed_quantity?, unit_captured?, total_price?}.
+        """
+        record = self.get_object()
+        if record.status not in (StockInStatus.DRAFT, StockInStatus.PENDING):
+            raise ValidationError("Items can only be edited before approval.")
+        if record.status == StockInStatus.PENDING and not (
+            request.user.is_owner or request.user.is_admin
+        ):
+            raise ValidationError("Only the owner can edit a PENDING stock-in.")
+
+        item = record.items.get(pk=request.data["item"])
+
+        ingredient_id = request.data.get("ingredient")
+        if ingredient_id and ingredient_id != item.ingredient_id:
+            ingredient = Ingredient.objects.get(pk=ingredient_id)
+            item.ingredient = ingredient
+            item.pack_definition = ingredient.active_pack()
+
+        if "unit_captured" in request.data:
+            item.unit_captured = request.data["unit_captured"]
+
+        if item.unit_captured == UnitCaptured.PACK and item.pack_definition_id is None:
+            raise ValidationError(
+                "This ingredient has no pack set up yet — switch the unit to its "
+                "base unit, or set up its pack first."
+            )
+
+        if "confirmed_quantity" in request.data:
+            item.confirmed_quantity = Decimal(str(request.data["confirmed_quantity"]))
+
+        if "total_price" in request.data:
+            v = request.data["total_price"]
+            item.total_price = Decimal(str(v)) if v not in (None, "") else None
+
+        item.save()
+        record = self.get_queryset().get(pk=record.pk)
+        return Response(self.get_serializer(record).data)
+
     @action(detail=True, methods=["post"])
     def submit(self, request, pk=None):
         """Staff moves DRAFT → PENDING. Blocked if any line is unresolved."""
@@ -495,8 +537,6 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
         inside it, and nothing after it needs the lock held."""
         from django.db import transaction
 
-        from .historic_import import _effective_cost_per_pack, update_pack_definition_cost
-
         with transaction.atomic():
             record = StockInRecord.objects.select_for_update().get(pk=record.pk)
 
@@ -539,17 +579,6 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
                     continue  # ONE_TIME: cost audit only; PERIODIC_COUNT: tracked via periodic checks
                 RawStock.adjust(record.outlet, item.ingredient, item.base_unit_quantity())
 
-                if (item.pack_definition_id
-                        and item.unit_captured == UnitCaptured.PACK
-                        and item.confirmed_quantity):
-                    cost = _effective_cost_per_pack(
-                        item.unit_price, item.line_total, item.confirmed_quantity
-                    )
-                    if cost:
-                        update_pack_definition_cost(
-                            item.pack_definition_id, cost, record.stock_in_date
-                        )
-
             record.status = StockInStatus.APPROVED
             record.reviewed_by = request.user
             record.reviewed_at = timezone.now()
@@ -560,8 +589,9 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
     def approve(self, request, pk=None):
         """Owner approves PENDING → APPROVED; RawStock increments (base units).
 
-        Also price-versions PackDefinition for any line that carries price data
-        from the slip so that future COGS calculations use the current purchase cost.
+        Never touches PackDefinition.cost_per_pack — per-unit purchase cost is a
+        separate, deliberate action (see catalog.PackDefinitionViewSet), not
+        derived from what a stock-in line happened to cost.
         Accepts optional paid_from_account in request body to override the account.
         """
         from django.db import IntegrityError, transaction
@@ -811,22 +841,17 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
                     return i
             return None
 
-        col_sku       = _find(["product code"]) or _find(["sku"]) or _find(["পণ্য কোড"])
         col_name      = _find(["product / service"]) or _find(["product"], ["code", "sku"]) or _find(["service"]) or _find(["name"], ["ingredient", "base"])
         col_qty       = _find(["quantity"]) or _find(["qty"]) or _find(["পরিমাণ"])
         col_unit      = _find(["unit"], exclude=["per unit", "vat", "sd", "rate", "mrp"])
-        col_mrp       = _find(["mrp"])
         col_rate      = (
             _find(["per unit rate"]) or _find(["per unit price"]) or
             _find(["unit rate"]) or _find(["unit price"], ["vat", "sd", "total"]) or
             _find(["rate"], ["vat", "sd", "total", "per unit", "mrp"]) or
             _find(["রেট"])
         )
-        col_total_amt = _find(["total amount"], ["vat", "tax", "incl", "discount"])
         col_discount  = _find(["discount"]) or _find(["ডিসকাউন্ট"])
-        col_sd_rate   = _find(["sd", "rate"])
         col_sd_amt    = _find(["sd", "amount"])
-        col_vat_rate  = _find(["vat", "rate"]) or _find(["tax", "rate"])
         col_vat_amt   = _find(["vat", "amount"]) or _find(["tax", "amount"])
         col_line_total = _find(["total value"]) or _find(["total", "discount", "vat"]) or _find(["grand total"]) or _find(["মোট"], ["ডিসকাউন্ট"])
 
@@ -881,19 +906,6 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
                 return None
             return row[col_idx].value  # row contains Cell objects
 
-        def _pct_cell(row, col_idx):
-            """Like _cell but multiplies by 100 when the cell is percentage-formatted.
-            openpyxl stores 15% cells as 0.15; this restores the display value (15)."""
-            if col_idx is None or col_idx >= len(row):
-                return None
-            cell = row[col_idx]
-            val = cell.value
-            if val is None:
-                return None
-            if isinstance(val, (int, float)) and cell.number_format and "%" in cell.number_format:
-                return val * 100
-            return val
-
         _SKIP = frozenset(["grand total", "sub total", "subtotal", "vat total", "tax total", "total"])
 
         record.items.filter(source=LineSource.SLIP_EXTRACTED).delete()
@@ -919,27 +931,20 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
                 unit_raw and str(unit_raw).strip().upper() == "PIECE"
             ) else UnitCaptured.PACK
 
-            sku_code   = str(_cell(row, col_sku) or "").strip()
-            mrp        = _decimal(_cell(row, col_mrp))
             rate       = _decimal(_cell(row, col_rate))
-            total_amt  = _decimal(_cell(row, col_total_amt))
             discount   = _decimal(_cell(row, col_discount))
-            sd_rate    = _decimal(_pct_cell(row, col_sd_rate))
             sd_amt     = _decimal(_cell(row, col_sd_amt))
-            vat_rate   = _decimal(_pct_cell(row, col_vat_rate))
             vat_amt    = _decimal(_cell(row, col_vat_amt))
             line_total = _decimal(_cell(row, col_line_total))
 
-            # Fallback: derive line_total from rate/discount when column absent.
+            # Fallback: derive the final line total from rate/discount/SD/VAT
+            # when the sheet has no single "total value" column of its own —
+            # none of this breakdown is stored, only the resulting total.
             if line_total is None and rate and qty:
-                line_total = (rate * qty - (discount or Decimal("0"))).quantize(Decimal("0.01"))
-
-            unit_price = None
-            if line_total and qty:
-                try:
-                    unit_price = (line_total / qty).quantize(Decimal("0.0001"))
-                except Exception:
-                    pass
+                line_total = (
+                    rate * qty - (discount or Decimal("0"))
+                    + (sd_amt or Decimal("0")) + (vat_amt or Decimal("0"))
+                ).quantize(Decimal("0.01"))
 
             ingredient = _match_ingredient(name_text)
             pack_definition_id = None
@@ -956,17 +961,7 @@ class StockInRecordViewSet(OrgScopedQuerySetMixin, viewsets.ModelViewSet):
                 extracted_quantity=qty,
                 confirmed_quantity=qty,
                 pack_definition_id=pack_definition_id,
-                sku_code=sku_code,
-                mrp=mrp,
-                unit_price=unit_price,
-                rate=rate,
-                total_amount=total_amt,
-                discount=discount,
-                sd_rate=sd_rate,
-                sd_amount=sd_amt,
-                vat_rate=vat_rate,
-                vat_amount=vat_amt,
-                line_total=line_total,
+                total_price=line_total,
             )
             created += 1
             if ingredient is None:

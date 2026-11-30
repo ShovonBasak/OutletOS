@@ -1,13 +1,25 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { Ingredient } from "@/lib/types";
+import type { IngredientGroup, SupplierProductAlias } from "@/lib/types";
 
-const GROUP_ORDER = [
+// Structural subset of Ingredient — only what this picker actually reads, so
+// both the full Ingredient[] and the slimmer IngredientSummary[] (no aliases/
+// tracking_mode/etc.) can be passed directly, without callers re-shaping data
+// just to satisfy this component.
+export interface PickerIngredient {
+  id: number;
+  name: string;
+  base_unit: string;
+  group: IngredientGroup;
+  aliases?: SupplierProductAlias[];
+}
+
+export const GROUP_ORDER = [
   "CHICKEN_PIECE", "SNACK", "BURGER_WRAP", "BEVERAGE", "SUPPLY", "OTHER",
 ] as const;
 
-const GROUP_LABELS: Record<string, string> = {
+export const GROUP_LABELS: Record<string, string> = {
   CHICKEN_PIECE: "Chicken",
   SNACK: "Snacks",
   BURGER_WRAP: "Burger & Wrap",
@@ -19,7 +31,7 @@ const GROUP_LABELS: Record<string, string> = {
 // ── Trigger + sheet wired together ───────────────────────────────────────────
 
 interface IngredientPickerProps {
-  ingredients: Ingredient[];
+  ingredients: PickerIngredient[];
   value: number | null;
   onChange: (id: number) => void;
   placeholder?: string;
@@ -79,7 +91,7 @@ function IngredientPickerSheet({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  ingredients: Ingredient[];
+  ingredients: PickerIngredient[];
   selectedId: number | null;
   onSelect: (id: number) => void;
   triggerRef: RefObject<HTMLButtonElement>;
@@ -120,7 +132,7 @@ function IngredientPickerSheet({
   }, [ingredients, search]);
 
   const groups = useMemo(() => {
-    const map = new Map<string, Ingredient[]>();
+    const map = new Map<string, PickerIngredient[]>();
     filtered.forEach((ing) => {
       const g = ing.group ?? "OTHER";
       if (!map.has(g)) map.set(g, []);

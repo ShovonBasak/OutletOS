@@ -5,8 +5,10 @@ import { api } from "@/lib/api";
 import { today } from "@/lib/format";
 import { Stamp } from "@/components/Stamp";
 import AccountPicker from "@/components/AccountPicker";
-import { StockInItemTable } from "@/components/StockInItemTable";
-import type { FinancialAccount, StockInRecord } from "@/lib/types";
+import { StockInItemList } from "@/components/StockInItemList";
+import { StockInItemEditModal } from "@/components/StockInItemEditModal";
+import type { PickerIngredient } from "@/components/IngredientPicker";
+import type { FinancialAccount, StockInItem, StockInRecord } from "@/lib/types";
 
 export function fullDate(iso: string): string {
   const d = iso.length === 10 ? new Date(`${iso}T12:00:00`) : new Date(iso);
@@ -34,6 +36,7 @@ export function StockInInvoiceRow({
   r,
   busy,
   accounts,
+  ingredients,
   onAct,
   onResume,
   onEditDate,
@@ -42,6 +45,8 @@ export function StockInInvoiceRow({
   r: StockInRecord;
   busy: boolean;
   accounts: FinancialAccount[];
+  /** Needed only for the PENDING per-item "Edit" popup's ingredient dropdown. */
+  ingredients?: PickerIngredient[];
   onAct: (id: number, action: "approve" | "reject" | "delete", accountId?: number | null) => void;
   onResume?: (detail: StockInRecord) => void;
   onEditDate?: (id: number, newDate: string) => void;
@@ -51,6 +56,7 @@ export function StockInInvoiceRow({
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<StockInRecord | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [editingItem, setEditingItem] = useState<StockInItem | null>(null);
 
   const primaryId = accounts.find((a) => a.is_primary_cash)?.id ?? accounts[0]?.id;
   const [approvalAccount, setApprovalAccount] = useState(
@@ -80,6 +86,26 @@ export function StockInInvoiceRow({
   }
 
   const items = detail?.items;
+
+  async function saveItemEdit(values: {
+    ingredient: number | null;
+    unit_captured: "PACK" | "PIECE";
+    confirmed_quantity: string;
+    total_price: string;
+  }) {
+    if (!editingItem) return;
+    const full = await api<StockInRecord>(`/stock-in/${r.id}/edit-item/`, {
+      method: "POST",
+      body: JSON.stringify({
+        item: editingItem.id,
+        ingredient: values.ingredient,
+        unit_captured: values.unit_captured,
+        confirmed_quantity: values.confirmed_quantity,
+        total_price: values.total_price || null,
+      }),
+    });
+    setDetail(full);
+  }
 
   return (
     <div className="rounded border border-[#d8cdb0] bg-paper">
@@ -150,7 +176,12 @@ export function StockInInvoiceRow({
           ) : !items || items.length === 0 ? (
             <p className="py-2 font-mono text-[11px] text-ink-soft">No items on this record.</p>
           ) : (
-            <StockInItemTable items={items} expectedTotal={grandTotal} />
+            <StockInItemList
+              items={items}
+              expectedTotal={grandTotal}
+              editable={r.status === "PENDING"}
+              onEditItem={setEditingItem}
+            />
           )}
 
           {r.slip_images && r.slip_images.length > 0 && (
@@ -276,6 +307,23 @@ export function StockInInvoiceRow({
             </div>
           )}
         </div>
+      )}
+
+      {editingItem && (
+        <StockInItemEditModal
+          open
+          onClose={() => setEditingItem(null)}
+          title={`Editing: ${editingItem.ingredient_display_name ?? editingItem.ingredient_name ?? "item"}`}
+          ingredients={ingredients ?? []}
+          basePackUnitLabel={editingItem.base_unit ?? undefined}
+          initial={{
+            ingredient: editingItem.ingredient,
+            unit_captured: editingItem.unit_captured,
+            confirmed_quantity: String(editingItem.confirmed_quantity),
+            total_price: editingItem.total_price ?? "",
+          }}
+          onSave={saveItemEdit}
+        />
       )}
     </div>
   );

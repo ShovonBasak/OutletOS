@@ -10,12 +10,7 @@ class ExtractedLine:
     ingredient_id: int | None = None
     pack_definition_id: int | None = None
     unit_captured: str = "PACK"
-    rate: float | None = None
-    total_amount: float | None = None
-    discount: float | None = None
-    sd_rate: float | None = None
-    sd_amount: float | None = None
-    vat_rate: float | None = None
-    vat_amount: float | None = None
-    line_total: float | None = None
-    unit_price: float | None = None
+    # Final cost paid for this line (tax/discount already included) — see
+    # StockInItem.total_price. Computed from whatever richer breakdown the
+    # slip/Excel parsing found, but that breakdown itself is never stored.
+    total_price: float | None = None

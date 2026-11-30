@@ -1378,7 +1378,7 @@ def purchase_summary(request):
 
     Three-tier fallback per record:
       1. slip_grand_total — the slip's printed grand total (most accurate)
-      2. Σ item.line_total — sum of per-line net amounts parsed from the slip
+      2. Σ item.total_price — sum of per-line totals captured at stock-in
       3. pack_definition.cost_per_pack × confirmed_quantity — computed from registered cost
 
     ?start=&end=&outlet=
@@ -1410,8 +1410,8 @@ def purchase_summary(request):
             amount = Decimal("0")
             source = "computed"
             for item in rec.items.all():
-                if item.line_total is not None:
-                    amount += item.line_total
+                if item.total_price is not None:
+                    amount += item.total_price
                     source = "line_totals"
                 elif item.pack_definition is not None:
                     if item.unit_captured == UnitCaptured.PACK:

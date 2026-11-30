@@ -224,25 +224,11 @@ class StockInItem(models.Model):
     pack_definition = models.ForeignKey(
         PackDefinition, null=True, blank=True, on_delete=models.PROTECT
     )
-    # Supplier reference fields (audit / traceability only, no business logic).
-    sku_code = models.CharField(max_length=50, blank=True)
-    mrp      = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
-
-    # Price fields captured from the supplier slip (BDT).
-    # unit_price   = effective cost per unit (= line_total / quantity).
-    # rate         = pre-discount, pre-tax rate per pack/unit.
-    # total_amount = qty × rate (pre-discount, pre-tax subtotal).
-    # discount     = per-line discount amount (beverages use this instead of SD/VAT).
-    # line_total   = final net cost for this line (after discount + SD + VAT).
-    unit_price   = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
-    rate         = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
-    total_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
-    discount     = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
-    sd_rate      = models.DecimalField(max_digits=6,  decimal_places=2, null=True, blank=True)
-    sd_amount    = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
-    vat_rate     = models.DecimalField(max_digits=6,  decimal_places=2, null=True, blank=True)
-    vat_amount   = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
-    line_total   = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    # Final cost paid for `confirmed_quantity` of this line — tax/discount already
+    # included, no per-unit breakdown stored. Deliberately never fed back into
+    # PackDefinition.cost_per_pack (per-unit purchase cost is a separate, manual
+    # decision — see catalog.views.PackDefinitionViewSet — not derived from stock-in).
+    total_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     def base_unit_quantity(self):
         """confirmed_quantity converted to the ingredient's base unit."""

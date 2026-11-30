@@ -330,6 +330,9 @@ export interface StockInItem {
   id?: number;
   ingredient: number | null;
   ingredient_name?: string;
+  /** Supplier-facing name — the active SupplierProductAlias, or ingredient_name
+   * if there isn't one. Preferred over ingredient_name wherever staff see it. */
+  ingredient_display_name?: string | null;
   base_unit?: string;
   raw_extracted_text?: string;
   source: "SLIP_EXTRACTED" | "MANUAL";
@@ -341,16 +344,10 @@ export interface StockInItem {
   base_unit_quantity?: string;
   is_unrecognized?: boolean;
   needs_pack_yield?: boolean;
-  // Price fields from supplier slip
-  rate?: string | null;
-  total_amount?: string | null;
-  discount?: string | null;
-  sd_rate?: string | null;
-  sd_amount?: string | null;
-  vat_rate?: string | null;
-  vat_amount?: string | null;
-  line_total?: string | null;
-  unit_price?: string | null;
+  /** Final cost paid for `confirmed_quantity` of this line — tax/discount
+   * already included, no per-unit breakdown. Never fed back into an
+   * ingredient's registered per-unit cost (see PackDefinition). */
+  total_price?: string | null;
 }
 
 export interface StockInSlipImage {

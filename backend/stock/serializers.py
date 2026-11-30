@@ -26,6 +26,11 @@ class StockInSlipImageSerializer(serializers.ModelSerializer):
 
 class StockInItemSerializer(serializers.ModelSerializer):
     ingredient_name = serializers.CharField(source="ingredient.name", read_only=True)
+    # Supplier-facing name, preferred over the canonical ingredient_name when
+    # one's on file — same convention as RawStockSerializer/
+    # DayStartStockCheckSerializer's own ingredient_display_name, so the same
+    # ingredient reads the same way everywhere staff sees it.
+    ingredient_display_name = serializers.SerializerMethodField()
     base_unit = serializers.CharField(source="ingredient.base_unit", read_only=True)
     pieces_per_pack = serializers.DecimalField(
         source="pack_definition.pieces_per_pack",
@@ -38,15 +43,19 @@ class StockInItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = StockInItem
         fields = [
-            "id", "ingredient", "ingredient_name", "base_unit", "raw_extracted_text",
+            "id", "ingredient", "ingredient_name", "ingredient_display_name",
+            "base_unit", "raw_extracted_text",
             "source", "unit_captured", "extracted_quantity", "confirmed_quantity",
             "pack_definition", "pieces_per_pack", "base_unit_quantity",
-            "sku_code", "mrp",
-            "rate", "total_amount", "discount",
-            "sd_rate", "sd_amount", "vat_rate", "vat_amount",
-            "unit_price", "line_total",
+            "total_price",
             "is_unrecognized", "needs_pack_yield",
         ]
+
+    def get_ingredient_display_name(self, obj):
+        if not obj.ingredient_id:
+            return None
+        alias = next((a for a in obj.ingredient.aliases.all() if a.is_active), None)
+        return alias.alias_text if alias else obj.ingredient.name
 
     def get_base_unit_quantity(self, obj):
         return obj.base_unit_quantity()
